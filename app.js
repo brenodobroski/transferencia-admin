@@ -350,7 +350,6 @@ async function toggleFilialAtiva(id, ativa) {
   else if (!inativas.includes(id)) inativas.push(id);
   localStorage.setItem(LS_ATIVAS, JSON.stringify(inativas));
 
-  // Tenta persistir também no Supabase caso a coluna 'ativa' exista
   await supabase.from("filiais").update({ ativa }).eq("id", id);
 
   await carregarFiliais();
@@ -433,15 +432,15 @@ function iniciarRealtime() {
 }
 
 /* =========================================================
-   ABA: INÍCIO (Focado em Pedidos Avulsos e Triagem)
+   ABA: INÍCIO (Ordem solicitada + Fila limpa + Atividade completa)
    ========================================================= */
 async function renderizarInicio() {
   const transf = await carregarTransferencias();
   const vendas = await carregarVendasSupabase();
 
   const aguardandoAnalise = vendas.filter(v => v.status === "pendente" && !ehReenviado(v));
-  const reenviados = vendas.filter(v => ehReenviado(v));
   const ajusteSolicitado = vendas.filter(v => v.status === "negado");
+  const reenviados = vendas.filter(v => ehReenviado(v));
   const aprovados = vendas.filter(v => v.status === "aprovado");
 
   // Atualiza contador na sidebar
@@ -453,7 +452,7 @@ async function renderizarInicio() {
   }
 
   const card = (numero, rotulo, cor, icone) => `
-    <div class="bg-white border border-slate-200 rounded-sm p-5 border-t-4 ${cor}">
+    <div class="bg-white border border-slate-200 rounded-md p-5 border-t-4 ${cor}">
       <div class="flex items-center justify-between mb-2">
         <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wide">${rotulo}</span>
         <i class="fas ${icone} text-slate-300"></i>
@@ -461,10 +460,11 @@ async function renderizarInicio() {
       <span class="text-3xl font-extrabold text-slate-900">${numero}</span>
     </div>`;
 
+  // Ordem solicitada: Aguardando análise -> Ajuste solicitado -> Reenviados pela loja -> Aprovados
   $("cards-resumo").innerHTML =
     card(aguardandoAnalise.length, "aguardando análise", "border-t-indigo-500", "fa-inbox") +
-    card(reenviados.length, "reenviados pela loja", "border-t-blue-500", "fa-reply") +
     card(ajusteSolicitado.length, "ajuste solicitado", "border-t-amber-400", "fa-exclamation-circle") +
+    card(reenviados.length, "reenviados pela loja", "border-t-blue-500", "fa-reply") +
     card(aprovados.length, "aprovados", "border-t-green-500", "fa-check-circle");
 
   renderizarFilaTriagem([...reenviados, ...aguardandoAnalise]);
@@ -479,38 +479,32 @@ function renderizarFilaTriagem(listaPendentes) {
 
   if (listaPendentes.length === 0) {
     container.innerHTML = `
-      <div class="py-8 text-center">
-        <p class="text-sm font-semibold text-slate-500">Tudo em dia por aqui!</p>
+      <div class="py-10 text-center">
+        <p class="text-sm font-semibold text-slate-500">Tudo em dia por aqui</p>
         <p class="text-xs text-slate-400 mt-0.5">Nenhum pedido avulso aguardando análise no momento.</p>
       </div>`;
     return;
   }
 
-  container.innerHTML = `<div class="flex flex-col gap-2">` + listaPendentes.slice(0, 8).map(v => {
-    const reenv = ehReenviado(v);
+  container.innerHTML = `<div class="divide-y divide-slate-100">` + listaPendentes.slice(0, 8).map(v => {
     const diaInfo = diaAtendimentoFilial(v.loja_id);
     const itensResumo = resumirItensInline(v.itens);
 
     return `
-      <div class="border border-slate-200 border-l-4 ${reenv ? "border-l-blue-600 bg-blue-50/20" : "border-l-indigo-500 bg-white"} rounded-sm p-3.5 hover:bg-slate-50 transition-colors">
-        <div class="flex justify-between items-center gap-3 flex-wrap">
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-2 flex-wrap">
-              <span class="font-extrabold text-sm text-slate-900">${nomeLoja(v.filial_saida)} <span class="text-slate-400">→</span> ${nomeLoja(v.filial_destino)}</span>
-              ${badgeVenda(v)}
-              ${diaInfo ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-sm border ${diaInfo.ehHoje ? "bg-green-50 text-green-700 border-green-200" : "bg-slate-100 text-slate-500 border-slate-200"}">
-                <i class="fas fa-calendar-day mr-1"></i>${diaInfo.ehHoje ? "Dia da filial hoje" : diaInfo.label}
-              </span>` : ""}
-            </div>
-            <p class="text-[11px] text-slate-500 mt-1">
-              Solicitado por <strong>${escapeHtml(v.usuario_nome || nomeLoja(v.loja_id))}</strong> · ${dataHoraBr(v.data_envio)}
-              ${itensResumo ? `<span class="text-slate-700 font-semibold ml-2">· ${itensResumo}</span>` : ""}
-            </p>
+      <div onclick="abrirModalDetalheVenda('${v.id}')" class="px-5 py-3.5 hover:bg-slate-50 transition-colors cursor-pointer flex items-center justify-between gap-4">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="font-bold text-sm text-slate-900">${nomeLoja(v.filial_saida)} <span class="text-slate-400 font-normal">→</span> ${nomeLoja(v.filial_destino)}</span>
+            ${diaInfo?.ehHoje ? `<span class="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">● Dia da filial</span>` : ""}
           </div>
-          <button onclick="abrirModalDetalheVenda('${v.id}')"
-                  class="bg-blue-700 hover:bg-blue-800 text-white px-3.5 py-2 rounded-sm text-[11px] font-bold uppercase tracking-wide transition-colors whitespace-nowrap flex-shrink-0">
-            <i class="fas fa-tasks mr-1"></i> Analisar
-          </button>
+          <p class="text-xs text-slate-500 mt-0.5 truncate">
+            ${escapeHtml(v.usuario_nome || nomeLoja(v.loja_id))} · ${dataHoraBr(v.data_envio)}
+            ${itensResumo ? `<span class="text-slate-700 font-medium"> · ${itensResumo}</span>` : ""}
+          </p>
+        </div>
+        <div class="flex items-center gap-3 flex-shrink-0">
+          ${badgeVenda(v)}
+          <span class="text-xs font-semibold text-blue-700 hidden sm:inline">Analisar →</span>
         </div>
       </div>`;
   }).join("") + `</div>`;
@@ -602,7 +596,7 @@ async function renderizarCalendario() {
         const title = s
           ? `${f.nome} — enviado em ${dataHoraBr(s.data_envio)}`
           : `${f.nome} — dia de atendimento`;
-        return `<span title="${escapeHtml(title)}" class="block text-[9px] font-bold px-1 py-0.5 rounded-sm border ${cor}">${prefixo}${escapeHtml(f.id)}</span>`;
+        return `<span title="${escapeHtml(title)}" class="block text-[9px] font-bold px-1 py-0.5 rounded border ${cor}">${prefixo}${escapeHtml(f.id)}</span>`;
       }).join("");
 
     const mesmoDia = (d1, d2) => d1.getFullYear() === d2.getFullYear() && d1.getMonth() === d2.getMonth() && d1.getDate() === d2.getDate();
@@ -615,7 +609,7 @@ async function renderizarCalendario() {
       </div>` : "";
 
     html += `
-      <div onclick="abrirModalDia(${calAno}, ${calMes}, ${dia})" title="Ver registros deste dia" class="min-h-[64px] border ${ehHoje ? "border-blue-400 bg-blue-50/40" : "border-slate-200"} rounded-sm p-1 cursor-pointer hover:border-blue-300 hover:bg-slate-50 transition-colors">
+      <div onclick="abrirModalDia(${calAno}, ${calMes}, ${dia})" title="Ver registros deste dia" class="min-h-[64px] border ${ehHoje ? "border-blue-400 bg-blue-50/40" : "border-slate-200"} rounded-md p-1 cursor-pointer hover:border-blue-300 hover:bg-slate-50 transition-colors">
         <span class="text-[10px] font-bold ${ehHoje ? "text-blue-700" : "text-slate-500"}">${dia}</span>
         <div class="flex flex-col gap-0.5 mt-0.5">${chips}</div>
         ${htmlEventos}
@@ -642,16 +636,16 @@ function renderizarAgenda() {
             <span class="text-[9px] font-bold uppercase tracking-wide text-slate-400">${f.periodicidade === "quinzenal" ? "Quinzenal" : "Semanal"}</span>
           </div>
           ${pendentesLoja > 0
-            ? `<span class="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded-sm whitespace-nowrap">${pendentesLoja} pendente(s)</span>`
+            ? `<span class="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded whitespace-nowrap">${pendentesLoja} pendente(s)</span>`
             : `<span class="text-[10px] font-medium text-slate-400 whitespace-nowrap">Em dia</span>`}
         </div>`;
     }).join("");
 
     html += `
-      <div class="border rounded-sm ${ehHoje ? "border-blue-300 bg-blue-50/40" : "border-slate-200 bg-white"}">
+      <div class="border rounded-md overflow-hidden ${ehHoje ? "border-blue-300 bg-blue-50/40" : "border-slate-200 bg-white"}">
         <div class="px-3 py-2 border-b border-slate-100 flex items-center justify-between ${ehHoje ? "bg-blue-100/60" : "bg-slate-50"}">
           <span class="text-[11px] font-extrabold uppercase tracking-wide ${ehHoje ? "text-blue-700" : "text-slate-500"}">${dia.label}</span>
-          ${ehHoje ? '<span class="text-[9px] font-bold text-blue-700 bg-white border border-blue-200 px-1.5 py-0.5 rounded-sm uppercase">Hoje</span>' : ""}
+          ${ehHoje ? '<span class="text-[9px] font-bold text-blue-700 bg-white border border-blue-200 px-1.5 py-0.5 rounded uppercase">Hoje</span>' : ""}
         </div>
         <div class="px-3 py-1">
           ${itens || '<p class="text-[11px] text-slate-300 italic py-2">Nenhuma filial</p>'}
@@ -662,61 +656,129 @@ function renderizarAgenda() {
   $("agenda-semana").innerHTML = html;
 }
 
+/* ---------- Atividade Recente (inclui respostas da equipe e ajustes da loja) ---------- */
 function renderizarAtividade(transf, vendas) {
-  const eventos = [
-    ...transf.map(t => ({ data: t.data_envio, tipo: "transf", item: t })),
-    ...vendas.map(v => ({ data: v.data_envio, tipo: "venda", item: v }))
-  ].sort((a, b) => new Date(b.data) - new Date(a.data)).slice(0, 6);
+  const eventos = [];
 
-  if (eventos.length === 0) {
+  // Eventos de Sugestões
+  transf.forEach(t => {
+    eventos.push({
+      data: t.data_envio,
+      autor: t.enviado_por || "Admin",
+      acao: "enviou sugestão para",
+      alvo: nomeLoja(t.filial),
+      badge: "Sugestão",
+      corBadge: "text-slate-600 bg-slate-100",
+      onclick: `abrirModalDetalheTransf('${t.id}')`
+    });
+    if (t.resposta_data) {
+      eventos.push({
+        data: t.resposta_data,
+        autor: t.respondido_por || nomeLoja(t.filial),
+        acao: "devolveu planilha de",
+        alvo: nomeLoja(t.filial),
+        badge: "Respondida",
+        corBadge: "text-sky-700 bg-sky-50",
+        onclick: `abrirModalDetalheTransf('${t.id}')`
+      });
+    }
+    if (t.data_pedido) {
+      eventos.push({
+        data: t.data_pedido,
+        autor: t.pedido_por || "Equipe Transferência",
+        acao: "registrou pedido da sugestão de",
+        alvo: nomeLoja(t.filial),
+        badge: "Finalizado",
+        corBadge: "text-green-700 bg-green-50",
+        onclick: `abrirModalDetalheTransf('${t.id}')`
+      });
+    }
+  });
+
+  // Eventos de Pedidos Avulsos (abertura + respostas da equipe + reenvios da loja)
+  vendas.forEach(v => {
+    const rota = `${nomeLoja(v.filial_saida)} → ${nomeLoja(v.filial_destino)}`;
+    eventos.push({
+      data: v.data_envio,
+      autor: v.usuario_nome || nomeLoja(v.loja_id),
+      acao: "abriu pedido avulso",
+      alvo: rota,
+      badge: "Novo pedido",
+      corBadge: "text-indigo-700 bg-indigo-50",
+      onclick: `abrirModalDetalheVenda('${v.id}')`
+    });
+
+    const hist = Array.isArray(v.historico_respostas) ? v.historico_respostas : [];
+    if (hist.length > 0) {
+      hist.forEach(h => {
+        const mapaResp = {
+          aprovado:          { acao: "aprovou o pedido",         badge: "Aprovado",          cor: "text-green-700 bg-green-50" },
+          negado:            { acao: "solicitou ajuste em",      badge: "Ajuste solicitado", cor: "text-amber-700 bg-amber-50" },
+          negado_permanente: { acao: "recusou o pedido",         badge: "Recusado",          cor: "text-red-700 bg-red-50" }
+        };
+        const info = mapaResp[h.tipo] || mapaResp.negado;
+        eventos.push({
+          data: h.data,
+          autor: h.por || "Equipe Transferência",
+          acao: info.acao,
+          alvo: rota,
+          badge: info.badge,
+          corBadge: info.cor,
+          onclick: `abrirModalDetalheVenda('${v.id}')`
+        });
+      });
+    } else if (v.data_resposta && v.status !== "pendente") {
+      // Fallback para registros antigos sem historico_respostas
+      const isAprov = v.status === "aprovado";
+      const isRecus = v.status === "negado_permanente";
+      eventos.push({
+        data: v.data_resposta,
+        autor: v.respondido_por || "Equipe Transferência",
+        acao: isAprov ? "aprovou o pedido" : isRecus ? "recusou o pedido" : "solicitou ajuste em",
+        alvo: rota,
+        badge: isAprov ? "Aprovado" : isRecus ? "Recusado" : "Ajuste solicitado",
+        corBadge: isAprov ? "text-green-700 bg-green-50" : isRecus ? "text-red-700 bg-red-50" : "text-amber-700 bg-amber-50",
+        onclick: `abrirModalDetalheVenda('${v.id}')`
+      });
+    }
+
+    const ajustes = Array.isArray(v.ajustes) ? v.ajustes : [];
+    ajustes.forEach(a => {
+      eventos.push({
+        data: a.data,
+        autor: a.por || v.usuario_nome || nomeLoja(v.loja_id),
+        acao: "reenviou ajuste em",
+        alvo: rota,
+        badge: "Reenviado",
+        corBadge: "text-blue-700 bg-blue-50",
+        onclick: `abrirModalDetalheVenda('${v.id}')`
+      });
+    });
+  });
+
+  const recentes = eventos
+    .filter(e => e.data)
+    .sort((a, b) => new Date(b.data) - new Date(a.data))
+    .slice(0, 8);
+
+  if (recentes.length === 0) {
     $("atividade-recente").innerHTML =
       '<p class="py-8 text-center text-slate-400 italic text-sm">Nenhuma atividade registrada ainda.</p>';
     return;
   }
 
-  $("atividade-recente").innerHTML = eventos.map(ev => {
-    if (ev.tipo === "transf") {
-      const t = ev.item;
-      const nPed = Array.isArray(t.pedidos) ? t.pedidos.length : 0;
-      const statusTxt =
-        t.status === "pedido" ? (nPed ? `${nPed} pedido(s) registrado(s)` : "Pedido feito") :
-        t.status === "respondido" ? "Planilha devolvida pela loja" : "Aguardando resposta da loja";
-      const corTexto =
-        t.status === "pedido" ? "text-green-700" :
-        t.status === "respondido" ? "text-sky-700" : "text-amber-700";
-      const corBorda =
-        t.status === "pedido" ? "border-l-green-600" :
-        t.status === "respondido" ? "border-l-sky-500" : "border-l-amber-400";
-      return `
-        <div class="flex justify-between items-center gap-3 py-3 border-b border-slate-100 last:border-0 flex-wrap">
-          <div>
-            <span class="text-sm font-bold text-slate-800">${nomeLoja(t.filial)}</span>
-            <span class="text-[10px] font-bold text-slate-400 uppercase ml-2">Sugestão</span>
-            <span class="text-xs text-slate-400 ml-2">${dataHoraBr(t.data_envio)}</span>
-          </div>
-          <span onclick="abrirModalDetalheTransf('${t.id}')" title="Ver detalhes" class="text-[11px] font-bold uppercase tracking-wide ${corTexto} border-l-4 ${corBorda} pl-2 cursor-pointer hover:opacity-70 transition-opacity">${statusTxt}</span>
-        </div>`;
-    }
-    const v = ev.item;
-    const ch = statusChaveVenda(v);
-    const mapa = {
-      aprovado:          { txt: "Aprovado",            cor: "text-green-700 border-l-green-600" },
-      negado:            { txt: "Ajuste solicitado",   cor: "text-amber-700 border-l-amber-500" },
-      negado_permanente: { txt: "Recusado",            cor: "text-red-700 border-l-red-600" },
-      reenviado:         { txt: "Reenviado pela loja", cor: "text-blue-700 border-l-blue-600" },
-      pendente:          { txt: "Aguardando análise",  cor: "text-indigo-700 border-l-indigo-500" }
-    };
-    const info = mapa[ch] || mapa.pendente;
-    return `
-      <div class="flex justify-between items-center gap-3 py-3 border-b border-slate-100 last:border-0 flex-wrap">
-        <div>
-          <span class="text-sm font-bold text-slate-800">${nomeLoja(v.filial_saida)} → ${nomeLoja(v.filial_destino)}</span>
-          <span class="text-xs text-slate-500 ml-2">(${escapeHtml(v.usuario_nome || nomeLoja(v.loja_id))})</span>
-          <span class="text-xs text-slate-400 ml-2">${dataHoraBr(v.data_envio)}</span>
-        </div>
-        <span onclick="abrirModalDetalheVenda('${v.id}')" title="Ver detalhes" class="text-[11px] font-bold uppercase tracking-wide ${info.cor} border-l-4 pl-2 cursor-pointer hover:opacity-70 transition-opacity">${info.txt}</span>
-      </div>`;
-  }).join("");
+  $("atividade-recente").innerHTML = `<div class="divide-y divide-slate-100">` + recentes.map(ev => `
+    <div onclick="${ev.onclick}" class="flex justify-between items-center gap-3 py-3 hover:bg-slate-50 px-2 -mx-2 rounded-md cursor-pointer transition-colors">
+      <div class="min-w-0 text-xs text-slate-600 truncate">
+        <strong class="text-slate-900 font-bold">${escapeHtml(ev.autor)}</strong>
+        <span class="text-slate-500"> ${ev.acao} </span>
+        <strong class="text-slate-800 font-semibold">${escapeHtml(ev.alvo)}</strong>
+        <span class="text-slate-400 ml-1.5">· ${dataHoraBr(ev.data)}</span>
+      </div>
+      <span class="text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap flex-shrink-0 ${ev.corBadge}">
+        ${ev.badge}
+      </span>
+    </div>`).join("") + `</div>`;
 }
 
 /* =========================================================
@@ -781,7 +843,7 @@ $("form-sugestao").addEventListener("submit", async e => {
 });
 
 /* =========================================================
-   FILTROS E BADGES PADRONIZADOS
+   FILTROS E BADGES LIMPOS
    ========================================================= */
 function renderizarFiltros() {
   const ops = [{ valor: "", texto: "Todas as filiais" },
@@ -797,8 +859,8 @@ function renderizarFiltros() {
   preencherDropdown("filtro-status-venda", [
     { valor: "", texto: "Todas as situações" },
     { valor: "pendente", texto: "Aguardando análise" },
-    { valor: "reenviado", texto: "Reenviado pela loja" },
     { valor: "negado", texto: "Ajuste solicitado" },
+    { valor: "reenviado", texto: "Reenviado pela loja" },
     { valor: "aprovado", texto: "Aprovado" },
     { valor: "negado_permanente", texto: "Recusado" }
   ], filtroStatusVenda);
@@ -817,33 +879,33 @@ function preencherDropdownsRegra() {
 
 function badgeTransf(t) {
   if (t.status === "pedido")
-    return `<span class="text-[11px] font-bold text-green-700 bg-green-50 border border-green-200 px-2.5 py-1 rounded-sm whitespace-nowrap"><i class="fas fa-check-circle mr-1"></i> Finalizado</span>`;
+    return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-green-700 bg-green-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-green-600"></span>Finalizado</span>`;
   if (t.status === "respondido")
-    return `<span class="text-[11px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2.5 py-1 rounded-sm whitespace-nowrap"><i class="fas fa-reply mr-1"></i> Respondida</span>`;
-  return `<span class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-sm whitespace-nowrap"><i class="fas fa-clock mr-1"></i> Aguardando loja</span>`;
+    return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-sky-700 bg-sky-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-sky-600"></span>Respondida</span>`;
+  return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>Aguardando loja</span>`;
 }
 
 function badgeVenda(v) {
   if (v.status === "aprovado")
-    return `<span class="text-[11px] font-bold text-green-700 bg-green-50 border border-green-200 px-2.5 py-1 rounded-sm whitespace-nowrap"><i class="fas fa-check-circle mr-1"></i> Aprovado</span>`;
+    return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-green-700 bg-green-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-green-600"></span>Aprovado</span>`;
   if (v.status === "negado_permanente")
-    return `<span class="text-[11px] font-bold text-red-700 bg-red-50 border border-red-200 px-2.5 py-1 rounded-sm whitespace-nowrap"><i class="fas fa-ban mr-1"></i> Recusado</span>`;
+    return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-red-700 bg-red-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-red-600"></span>Recusado</span>`;
   if (v.status === "negado")
-    return `<span class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-sm whitespace-nowrap"><i class="fas fa-exclamation-circle mr-1"></i> Ajuste solicitado</span>`;
+    return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>Ajuste solicitado</span>`;
   if (ehReenviado(v))
-    return `<span class="text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-sm whitespace-nowrap"><i class="fas fa-reply mr-1"></i> Reenviado pela loja</span>`;
-  return `<span class="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-sm whitespace-nowrap"><i class="fas fa-inbox mr-1"></i> Aguardando análise</span>`;
+    return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-blue-600"></span>Reenviado pela loja</span>`;
+  return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-indigo-600"></span>Aguardando análise</span>`;
 }
 
 function resumirItensInline(itens) {
   if (!Array.isArray(itens) || itens.length === 0) return "";
   const primeiro = itens[0];
   const base = `SKU ${escapeHtml(primeiro.sku)} (${escapeHtml(primeiro.qtd)} un.)${primeiro.pv ? ` · PV ${escapeHtml(primeiro.pv)}` : ""}`;
-  return itens.length > 1 ? `${base} +${itens.length - 1} item(ns)` : base;
+  return itens.length > 1 ? `${base} +${itens.length - 1}` : base;
 }
 
 /* =========================================================
-   NOVO CARD UNIFICADO DE CONVERSA + PAINEL DE TRIAGEM
+   CARD UNIFICADO DE CONVERSA + PAINEL DE TRIAGEM (X corrigido)
    ========================================================= */
 function fecharModalDetalhe() {
   $("modal-detalhe").classList.add("hidden");
@@ -853,7 +915,7 @@ function fecharModalDetalhe() {
 function renderizarTabelaItens(itens) {
   if (!Array.isArray(itens) || itens.length === 0) return "";
   return `
-    <div class="mb-5 border border-slate-200 rounded-sm overflow-hidden">
+    <div class="mb-5 border border-slate-200 rounded-md overflow-hidden">
       <div class="bg-slate-50 px-3 py-1.5 border-b border-slate-200 flex items-center justify-between">
         <span class="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
           <i class="fas fa-barcode mr-1 text-slate-400"></i> Itens solicitados (${itens.length})
@@ -881,7 +943,7 @@ function renderizarTabelaItens(itens) {
     </div>`;
 }
 
-function renderizarCardConversa(v) {
+function renderizarTimelineConversa(v) {
   const evidenciasIniciais = (Array.isArray(v.evidencias) && v.evidencias.length)
     ? v.evidencias
     : (v.arquivo_nome ? [{ nome: v.arquivo_nome, conteudo: v.arquivo_conteudo }] : []);
@@ -889,7 +951,6 @@ function renderizarCardConversa(v) {
   const historico = Array.isArray(v.historico_respostas) ? v.historico_respostas : [];
   const ajustesLista = Array.isArray(v.ajustes) ? v.ajustes : [];
 
-  // Fallback para registros antigos sem historico_respostas
   let respostasNormalizadas = [...historico];
   if (respostasNormalizadas.length === 0) {
     if (v.status === "aprovado") {
@@ -957,7 +1018,7 @@ function renderizarCardConversa(v) {
             : `baixarEvidenciaAdmin('${v.id}', ${JSON.stringify(ev.dataAjuste)}, ${i})`;
           return `
             <a href="#" onclick='event.preventDefault(); ${fnDownload}'
-               class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-[11px] font-semibold text-slate-700 hover:text-blue-700 transition-colors">
+               class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-[11px] font-semibold text-slate-700 hover:text-blue-700 transition-colors">
               <i class="fas fa-paperclip text-slate-400"></i>
               <span class="truncate max-w-[220px]">${escapeHtml(arq.nome)}</span>
             </a>`;
@@ -967,13 +1028,13 @@ function renderizarCardConversa(v) {
     const pedidosHtml = (ev.pedidos || []).length ? `
       <div class="mt-2 space-y-1.5">
         ${ev.pedidos.map(p => `
-          <div class="flex items-center justify-between gap-2 bg-green-50/70 border border-green-200 rounded-sm px-2.5 py-1.5">
+          <div class="flex items-center justify-between gap-2 bg-green-50/70 border border-green-200 rounded-md px-2.5 py-1.5">
             <div class="text-xs text-green-900 truncate">
               <span class="font-mono font-bold">${escapeHtml(p.numero)}</span>
               ${p.obs ? `<span class="text-green-700 ml-1.5">— ${escapeHtml(p.obs)}</span>` : ""}
             </div>
             <button type="button" onclick="copiarTexto('${escapeHtml(p.numero)}')"
-                    class="text-[10px] font-bold uppercase tracking-wide text-green-700 hover:text-green-900 bg-white border border-green-200 px-2 py-0.5 rounded-sm flex-shrink-0">
+                    class="text-[10px] font-bold uppercase tracking-wide text-green-700 hover:text-green-900 bg-white border border-green-200 px-2 py-0.5 rounded flex-shrink-0">
               <i class="fas fa-copy mr-1"></i>Copiar
             </button>
           </div>`).join("")}
@@ -984,9 +1045,8 @@ function renderizarCardConversa(v) {
         ${ultimo ? "" : `<span class="absolute left-[5px] top-3 bottom-0 w-[2px] bg-slate-200"></span>`}
         <span class="absolute left-0 top-1.5 w-3 h-3 rounded-full ${ev.corPonto} ring-4 ring-white"></span>
 
-        <!-- CABEÇALHO PADRONIZADO: AÇÃO + QUEM FEZ + DATA -->
         <div class="flex items-center gap-2 flex-wrap">
-          <span class="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-sm border ${ev.corBadge}">
+          <span class="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded border ${ev.corBadge}">
             ${ev.badge}
           </span>
           <span class="text-xs font-bold text-slate-900">${escapeHtml(ev.autor)}</span>
@@ -999,25 +1059,8 @@ function renderizarCardConversa(v) {
       </div>`;
   }).join("");
 
-  const diaInfo = diaAtendimentoFilial(v.loja_id);
-
   return `
-    <div class="border-b border-slate-200 pb-3.5 mb-4 pr-6">
-      <div class="flex items-center gap-2 flex-wrap">
-        <h2 class="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
-          ${nomeLoja(v.filial_saida)} <span class="text-slate-400 mx-1">→</span> ${nomeLoja(v.filial_destino)}
-        </h2>
-        ${badgeVenda(v)}
-      </div>
-      <p class="text-[11px] text-slate-400 mt-1 flex items-center gap-1.5 flex-wrap">
-        <span>Solicitado por <strong class="text-slate-600">${escapeHtml(v.usuario_nome || nomeLoja(v.loja_id))}</strong></span>
-        <span>· Filial origem: <strong class="text-slate-600">${nomeLoja(v.loja_id)}</strong></span>
-        ${diaInfo ? `<span>· Atendimento: <strong class="${diaInfo.ehHoje ? "text-green-700" : "text-slate-600"}">${diaInfo.label}${diaInfo.ehHoje ? " (Hoje)" : ""}</strong></span>` : ""}
-      </p>
-    </div>
-
     ${renderizarTabelaItens(v.itens)}
-
     <div class="py-1">${timelineHtml}</div>
   `;
 }
@@ -1029,34 +1072,58 @@ function abrirModalDetalheVenda(id) {
 
   const box = $("modal-detalhe-box");
   const podeAnalisar = v.status === "pendente";
+  const diaInfo = diaAtendimentoFilial(v.loja_id);
+
+  // Cabeçalho full-width com botão X isolado no canto superior direito (sem sobreposição)
+  const headerModal = `
+    <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-4 mb-5">
+      <div class="min-w-0">
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <h2 class="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
+            ${nomeLoja(v.filial_saida)} <span class="text-slate-400 mx-1">→</span> ${nomeLoja(v.filial_destino)}
+          </h2>
+          ${badgeVenda(v)}
+        </div>
+        <p class="text-xs text-slate-500 mt-1 flex items-center gap-1.5 flex-wrap">
+          <span>Solicitado por <strong class="text-slate-700">${escapeHtml(v.usuario_nome || nomeLoja(v.loja_id))}</strong></span>
+          <span>· Origem: <strong class="text-slate-700">${nomeLoja(v.loja_id)}</strong></span>
+          ${diaInfo ? `<span>· Atendimento: <strong class="${diaInfo.ehHoje ? "text-emerald-700" : "text-slate-700"}">${diaInfo.label}${diaInfo.ehHoje ? " (Hoje)" : ""}</strong></span>` : ""}
+        </p>
+      </div>
+      <button type="button" onclick="fecharModalDetalhe()" title="Fechar (ESC)"
+              class="z-20 w-8 h-8 flex items-center justify-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors text-xl font-medium leading-none flex-shrink-0 outline-none">
+        &times;
+      </button>
+    </div>`;
 
   if (podeAnalisar) {
     box.classList.remove("max-w-2xl");
     box.classList.add("max-w-4xl");
 
     $("modal-detalhe-conteudo").innerHTML = `
+      ${headerModal}
       <div class="grid grid-cols-1 lg:grid-cols-[1.25fr_1fr] gap-6 items-start">
         <!-- Coluna Esquerda: Conversa Unificada -->
         <div class="min-w-0">
-          ${renderizarCardConversa(v)}
+          ${renderizarTimelineConversa(v)}
         </div>
 
         <!-- Coluna Direita: Painel de Decisão em Tela Única -->
-        <div class="bg-slate-50 border border-slate-200 rounded-sm p-4 lg:sticky lg:top-0">
+        <div class="bg-slate-50 border border-slate-200 rounded-md p-4 lg:sticky lg:top-0">
           <p class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-3">Ação da equipe de transferência</p>
 
           <!-- Abas segmentadas -->
-          <div class="grid grid-cols-3 gap-1 bg-slate-200/70 p-1 rounded-sm mb-4">
+          <div class="grid grid-cols-3 gap-1 bg-slate-200/70 p-1 rounded-md mb-4">
             <button type="button" onclick="selecionarAbaTriagem('aprovar')" id="tab-triagem-aprovar"
-                    class="py-1.5 px-2 rounded-sm text-[11px] font-bold uppercase tracking-wide bg-white text-green-700 shadow-sm transition-all">
+                    class="py-1.5 px-2 rounded text-[11px] font-bold uppercase tracking-wide bg-white text-green-700 shadow-sm transition-all">
               Aprovar
             </button>
             <button type="button" onclick="selecionarAbaTriagem('ajuste')" id="tab-triagem-ajuste"
-                    class="py-1.5 px-2 rounded-sm text-[11px] font-bold uppercase tracking-wide text-slate-600 hover:text-slate-900 transition-all">
+                    class="py-1.5 px-2 rounded text-[11px] font-bold uppercase tracking-wide text-slate-600 hover:text-slate-900 transition-all">
               Solicitar ajuste
             </button>
             <button type="button" onclick="selecionarAbaTriagem('recusar')" id="tab-triagem-recusar"
-                    class="py-1.5 px-2 rounded-sm text-[11px] font-bold uppercase tracking-wide text-slate-600 hover:text-slate-900 transition-all">
+                    class="py-1.5 px-2 rounded text-[11px] font-bold uppercase tracking-wide text-slate-600 hover:text-slate-900 transition-all">
               Recusar
             </button>
           </div>
@@ -1066,29 +1133,29 @@ function abrirModalDetalheVenda(id) {
             <p class="text-xs text-slate-500">Informe o(s) número(s) de pedido gerado(s) para aprovar.</p>
             <div id="triagem-pedidos-linhas" class="space-y-2 max-h-56 overflow-y-auto custom-scrollbar pr-0.5"></div>
             <button type="button" onclick="adicionarLinhaPedidoTriagem()"
-                    class="w-full border border-dashed border-slate-300 bg-white hover:border-blue-400 hover:text-blue-700 text-slate-500 text-xs font-bold py-2 rounded-sm transition-colors">
+                    class="w-full border border-dashed border-slate-300 bg-white hover:border-blue-400 hover:text-blue-700 text-slate-500 text-xs font-bold py-2 rounded-md transition-colors">
               <i class="fas fa-plus mr-1"></i> Adicionar outro pedido
             </button>
             <p id="msg-triagem-aprovar" class="text-xs text-red-600 font-medium hidden"></p>
             <button type="button" onclick="confirmarAprovacaoTriagem()" id="btn-triagem-aprovar"
-                    class="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-2.5 rounded-sm uppercase text-xs tracking-wider transition-colors">
+                    class="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-2.5 rounded-md uppercase text-xs tracking-wider transition-colors">
               <i class="fas fa-check-circle mr-1"></i> Aprovar e registrar pedido(s)
             </button>
           </div>
 
           <!-- PAINEL 2: SOLICITAR AJUSTE (LOJA PODE RESPONDER) -->
           <div id="painel-triagem-ajuste" class="hidden space-y-3">
-            <p class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-sm px-3 py-2">
+            <p class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
               <i class="fas fa-info-circle mr-1"></i> A loja receberá sua mensagem e poderá <strong>ajustar e reenviar</strong> este pedido.
             </p>
             <div>
               <label class="block text-xs font-bold text-slate-700 mb-1">O que precisa ser ajustado? <span class="text-red-500">*</span></label>
               <textarea id="input-triagem-ajuste" rows="4" placeholder="Escreva claramente o que a loja deve corrigir ou anexar..."
-                        class="w-full bg-white border border-slate-300 rounded-sm p-2.5 text-sm outline-none focus:border-amber-500"></textarea>
+                        class="w-full bg-white border border-slate-300 rounded-md p-2.5 text-sm outline-none focus:border-amber-500"></textarea>
             </div>
             <p id="msg-triagem-ajuste" class="text-xs text-red-600 font-medium hidden"></p>
             <button type="button" onclick="confirmarSolicitacaoAjuste()" id="btn-triagem-ajuste"
-                    class="w-full bg-amber-500 hover:bg-amber-600 text-white font-bold py-2.5 rounded-sm uppercase text-xs tracking-wider transition-colors">
+                    class="w-full bg-amber-500 hover:bg-amber-600 text-white font-bold py-2.5 rounded-md uppercase text-xs tracking-wider transition-colors">
               <i class="fas fa-reply mr-1"></i> Solicitar ajuste
             </button>
           </div>
@@ -1099,16 +1166,16 @@ function abrirModalDetalheVenda(id) {
               <div>
                 <label class="block text-xs font-bold text-slate-700 mb-1">Motivo da recusa <span class="text-red-500">*</span></label>
                 <textarea id="input-triagem-recusa" rows="4" placeholder="Escreva o motivo pelo qual este pedido está sendo recusado..."
-                          class="w-full bg-white border border-slate-300 rounded-sm p-2.5 text-sm outline-none focus:border-red-500"></textarea>
+                          class="w-full bg-white border border-slate-300 rounded-md p-2.5 text-sm outline-none focus:border-red-500"></textarea>
               </div>
               <p id="msg-triagem-recusa" class="text-xs text-red-600 font-medium hidden"></p>
               <button type="button" onclick="mostrarConfirmacaoRecusa()"
-                      class="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-2.5 rounded-sm uppercase text-xs tracking-wider transition-colors">
+                      class="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-2.5 rounded-md uppercase text-xs tracking-wider transition-colors">
                 <i class="fas fa-ban mr-1"></i> Recusar pedido
               </button>
             </div>
 
-            <div id="etapa-confirmar-recusa" class="hidden space-y-3 bg-white border border-red-200 rounded-sm p-3.5 text-center">
+            <div id="etapa-confirmar-recusa" class="hidden space-y-3 bg-white border border-red-200 rounded-md p-3.5 text-center">
               <div class="w-10 h-10 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto">
                 <i class="fas fa-exclamation-triangle"></i>
               </div>
@@ -1116,11 +1183,11 @@ function abrirModalDetalheVenda(id) {
               <p class="text-[11px] text-slate-500 leading-relaxed">A loja <strong>não poderá</strong> responder ou reenviar este pedido. Essa ação não pode ser desfeita.</p>
               <div class="flex gap-2 pt-1">
                 <button type="button" onclick="voltarMotivoRecusa()"
-                        class="flex-1 border border-slate-300 text-slate-600 hover:bg-slate-100 font-bold py-2 rounded-sm uppercase text-[11px] transition-colors">
+                        class="flex-1 border border-slate-300 text-slate-600 hover:bg-slate-100 font-bold py-2 rounded-md uppercase text-[11px] transition-colors">
                   Voltar
                 </button>
                 <button type="button" onclick="confirmarRecusaDefinitiva()" id="btn-triagem-recusar"
-                        class="flex-1 bg-red-700 hover:bg-red-800 text-white font-bold py-2 rounded-sm uppercase text-[11px] transition-colors">
+                        class="flex-1 bg-red-700 hover:bg-red-800 text-white font-bold py-2 rounded-md uppercase text-[11px] transition-colors">
                   Sim, recusar
                 </button>
               </div>
@@ -1135,14 +1202,15 @@ function abrirModalDetalheVenda(id) {
     box.classList.add("max-w-2xl");
 
     const avisoAguardandoLoja = v.status === "negado"
-      ? `<div class="mt-4 bg-amber-50 border border-amber-200 rounded-sm px-3.5 py-2.5 text-xs text-amber-800 flex items-center gap-2">
+      ? `<div class="mt-4 bg-amber-50 border border-amber-200 rounded-md px-3.5 py-2.5 text-xs text-amber-800 flex items-center gap-2">
            <i class="fas fa-hourglass-half"></i>
            <span>Ajuste solicitado. Aguardando a loja corrigir e reenviar este pedido.</span>
          </div>`
       : "";
 
     $("modal-detalhe-conteudo").innerHTML = `
-      ${renderizarCardConversa(v)}
+      ${headerModal}
+      ${renderizarTimelineConversa(v)}
       ${avisoAguardandoLoja}
     `;
   }
@@ -1156,9 +1224,9 @@ function selecionarAbaTriagem(aba) {
     const tab = $("tab-triagem-" + nome);
     if (nome === aba) {
       const corAtiva = nome === "aprovar" ? "text-green-700" : nome === "ajuste" ? "text-amber-700" : "text-red-700";
-      tab.className = `py-1.5 px-2 rounded-sm text-[11px] font-bold uppercase tracking-wide bg-white ${corAtiva} shadow-sm transition-all`;
+      tab.className = `py-1.5 px-2 rounded text-[11px] font-bold uppercase tracking-wide bg-white ${corAtiva} shadow-sm transition-all`;
     } else {
-      tab.className = "py-1.5 px-2 rounded-sm text-[11px] font-bold uppercase tracking-wide text-slate-600 hover:text-slate-900 transition-all";
+      tab.className = "py-1.5 px-2 rounded text-[11px] font-bold uppercase tracking-wide text-slate-600 hover:text-slate-900 transition-all";
     }
   });
 }
@@ -1170,9 +1238,9 @@ function adicionarLinhaPedidoTriagem(numero = "", obs = "") {
   linha.className = "grid grid-cols-[1fr_1.3fr_auto] gap-1.5 items-center";
   linha.innerHTML = `
     <input type="text" placeholder="Nº pedido *" value="${escapeHtml(numero)}"
-           class="triagem-pedido-numero bg-white border border-slate-300 rounded-sm p-2 text-xs outline-none focus:border-blue-500 font-mono font-bold">
+           class="triagem-pedido-numero bg-white border border-slate-300 rounded-md p-2 text-xs outline-none focus:border-blue-500 font-mono font-bold">
     <input type="text" placeholder="Obs. (opcional)" value="${escapeHtml(obs)}"
-           class="triagem-pedido-obs bg-white border border-slate-300 rounded-sm p-2 text-xs outline-none focus:border-blue-500">
+           class="triagem-pedido-obs bg-white border border-slate-300 rounded-md p-2 text-xs outline-none focus:border-blue-500">
     <button type="button" onclick="this.closest('div').remove()" title="Remover"
             class="text-slate-400 hover:text-red-500 text-base leading-none px-1 transition-colors">&times;</button>`;
   container.appendChild(linha);
@@ -1360,7 +1428,7 @@ function baixarEvidenciaAdmin(vendaId, dataAjuste, i) {
 }
 
 /* =========================================================
-   ABA: PEDIDOS AVULSOS — LISTA SCANNABLE COM BUSCA E FILTROS
+   ABA: PEDIDOS AVULSOS — REDESIGN LIMPO E ESCANEÁVEL
    ========================================================= */
 function filtrarBuscaVendas(texto) {
   buscaVenda = texto.trim().toLowerCase();
@@ -1409,65 +1477,63 @@ function renderizarVendas() {
     });
   }
 
+  const contador = $("contador-vendas");
+  if (contador) contador.innerText = lista.length;
+
   const container = $("lista-vendas");
   if (!container) return;
 
   if (lista.length === 0) {
     const temFiltro = filtroVenda || filtroDiaVenda !== "" || filtroStatusVenda || buscaVenda;
-    container.innerHTML = `<p class="py-8 text-center text-slate-400 italic text-sm">${temFiltro ? "Nenhum pedido avulso encontrado para este filtro." : "Nenhum pedido avulso recebido."}</p>`;
+    container.innerHTML = `<p class="py-12 text-center text-slate-400 italic text-sm">${temFiltro ? "Nenhum pedido avulso encontrado para este filtro." : "Nenhum pedido avulso recebido."}</p>`;
     return;
   }
 
   container.innerHTML = lista.map(v => {
     const ch = statusChaveVenda(v);
-    const corBorda =
-      ch === "aprovado" ? "border-l-green-600" :
-      ch === "negado_permanente" ? "border-l-red-600" :
-      ch === "negado" ? "border-l-amber-500" :
-      ch === "reenviado" ? "border-l-blue-600" : "border-l-indigo-500";
-
     const diaInfo = diaAtendimentoFilial(v.loja_id);
     const itensResumo = resumirItensInline(v.itens);
     const pedidos = Array.isArray(v.pedidos) ? v.pedidos : [];
 
-    const linhaExtra = ch === "aprovado" && pedidos.length
-      ? `<div class="flex items-center gap-1.5 flex-wrap mt-2">
-           <span class="text-[10px] font-bold uppercase text-green-700">Pedidos:</span>
-           ${pedidos.map(p => `
-             <button type="button" onclick="copiarTexto('${escapeHtml(p.numero)}')" title="Clique para copiar"
-                     class="inline-flex items-center gap-1 text-[11px] font-mono font-bold bg-green-50 text-green-800 border border-green-200 hover:bg-green-100 px-2 py-0.5 rounded-sm transition-colors">
-               ${escapeHtml(p.numero)} <i class="fas fa-copy text-[9px] opacity-70"></i>
-             </button>`).join("")}
-         </div>`
-      : (ch === "negado" || ch === "negado_permanente") && v.motivo_negacao
-        ? `<p class="text-[11px] ${ch === "negado" ? "text-amber-700" : "text-red-600"} mt-1.5 truncate">
-             <strong>Motivo:</strong> ${escapeHtml(v.motivo_negacao)}
-           </p>`
-        : "";
+    // Informação secundária única e discreta (sem caixas gritantes)
+    let detalheSecundario = "";
+    if (ch === "aprovado" && pedidos.length) {
+      detalheSecundario = `
+        <span class="inline-flex items-center gap-1.5 flex-wrap">
+          ${pedidos.map(p => `
+            <button type="button" onclick="event.stopPropagation(); copiarTexto('${escapeHtml(p.numero)}')" title="Copiar nº do pedido"
+                    class="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-slate-700 bg-slate-100 hover:bg-green-50 hover:text-green-700 px-2 py-0.5 rounded transition-colors">
+              #${escapeHtml(p.numero)} <i class="fas fa-copy text-[9px] opacity-60"></i>
+            </button>`).join("")}
+        </span>`;
+    } else if ((ch === "negado" || ch === "negado_permanente") && v.motivo_negacao) {
+      detalheSecundario = `<span class="text-slate-400 truncate">· Motivo: <span class="text-slate-600">${escapeHtml(v.motivo_negacao)}</span></span>`;
+    }
 
     return `
-      <div class="bg-white border border-slate-200 border-l-4 ${corBorda} rounded-sm p-3.5 transition-colors hover:bg-slate-50">
-        <div class="flex justify-between items-start sm:items-center gap-3 flex-wrap">
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-2 flex-wrap">
-              <span class="font-extrabold text-sm text-slate-900">${nomeLoja(v.filial_saida)} <span class="text-slate-400">→</span> ${nomeLoja(v.filial_destino)}</span>
-              ${diaInfo ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-sm border ${diaInfo.ehHoje ? "bg-green-50 text-green-700 border-green-200" : "bg-slate-100 text-slate-500 border-slate-200"}">
-                <i class="fas fa-calendar-day mr-1"></i>${diaInfo.ehHoje ? "Dia da filial hoje" : diaInfo.label}
-              </span>` : ""}
-            </div>
-            <p class="text-[11px] text-slate-500 mt-1">
-              <strong>${escapeHtml(v.usuario_nome || nomeLoja(v.loja_id))}</strong> · ${dataHoraBr(v.data_envio)}
-              ${itensResumo ? `<span class="text-slate-700 font-semibold ml-2">· ${itensResumo}</span>` : ""}
-            </p>
-            ${linhaExtra}
+      <div onclick="abrirModalDetalheVenda('${v.id}')"
+           class="px-5 py-3.5 hover:bg-slate-50/90 transition-colors cursor-pointer flex items-center justify-between gap-4">
+        <div class="min-w-0 flex-1">
+          <!-- Linha 1: Rota + indicador sutil apenas se hoje for o dia da filial -->
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="font-bold text-sm text-slate-900">${nomeLoja(v.filial_saida)} <span class="text-slate-400 font-normal">→</span> ${nomeLoja(v.filial_destino)}</span>
+            ${diaInfo?.ehHoje ? `<span class="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">● Dia da filial</span>` : ""}
           </div>
-          <div class="flex items-center gap-2 flex-shrink-0">
-            ${badgeVenda(v)}
-            <button onclick="abrirModalDetalheVenda('${v.id}')"
-                    class="${v.status === "pendente" ? "bg-blue-700 hover:bg-blue-800 text-white" : "border border-slate-300 text-slate-600 hover:bg-slate-100 hover:text-blue-700"} px-3 py-1.5 rounded-sm text-[11px] font-bold uppercase tracking-wide transition-colors whitespace-nowrap">
-              <i class="fas ${v.status === "pendente" ? "fa-tasks" : "fa-search"} mr-1"></i> ${v.status === "pendente" ? "Analisar" : "Ver detalhes"}
-            </button>
+
+          <!-- Linha 2: Quem + Data + SKU/Pedido/Motivo -->
+          <div class="flex items-center gap-2 flex-wrap text-xs text-slate-500 mt-1">
+            <span>${escapeHtml(v.usuario_nome || nomeLoja(v.loja_id))} · ${dataHoraBr(v.data_envio)}</span>
+            ${itensResumo ? `<span class="text-slate-700 font-medium">· ${itensResumo}</span>` : ""}
+            ${detalheSecundario}
           </div>
+        </div>
+
+        <!-- Direita: Status + Ação única -->
+        <div class="flex items-center gap-3 flex-shrink-0">
+          ${badgeVenda(v)}
+          ${v.status === "pendente"
+            ? `<span class="bg-blue-700 hover:bg-blue-800 text-white px-3 py-1.5 rounded-md text-xs font-semibold transition-colors">Analisar</span>`
+            : `<i class="fas fa-chevron-right text-slate-300 text-xs"></i>`}
         </div>
       </div>`;
   }).join("");
@@ -1477,7 +1543,7 @@ function renderizarVendas() {
    SUGESTÕES — MODAL DETALHES E MODAL Nº PEDIDO (Preservados)
    ========================================================= */
 function blocoPedidos(pedidos) {
-  return `<div class="rounded-sm border border-green-200 bg-green-50 px-2.5 py-2 flex flex-col gap-0.5">
+  return `<div class="rounded-md border border-green-200 bg-green-50 px-2.5 py-2 flex flex-col gap-0.5">
     ${pedidos.map(p => `<p class="text-[11px] text-green-800"><strong class="font-mono">${escapeHtml(p.numero)}</strong>${p.obs ? ` <span class="text-green-700">— ${escapeHtml(p.obs)}</span>` : ""}</p>`).join("")}
   </div>`;
 }
@@ -1487,7 +1553,7 @@ function blocoFase(titulo, linhas) {
   if (!conteudo) return "";
   return `<div>
     <span class="text-slate-400 font-bold uppercase text-[9px] tracking-wide block mb-1">${titulo}</span>
-    <div class="border border-slate-200 bg-slate-50/60 rounded-sm px-3 py-2 flex flex-col gap-1">${conteudo}</div>
+    <div class="border border-slate-200 bg-slate-50/60 rounded-md px-3 py-2 flex flex-col gap-1">${conteudo}</div>
   </div>`;
 }
 
@@ -1503,11 +1569,11 @@ function abrirModalDetalheTransf(id) {
   let acoes = "";
   if (t.status === "sugerido") {
     acoes = t.baixado_pela_loja
-      ? `<span class="text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-2 py-1.5 rounded-sm mr-auto uppercase"><i class="fas fa-download mr-1"></i> Planilha baixada — aguardando resposta</span>`
-      : `<span class="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-1.5 rounded-sm mr-auto uppercase"><i class="fas fa-hourglass-half mr-1"></i> Loja ainda não baixou</span>`;
+      ? `<span class="text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-2 py-1.5 rounded-md mr-auto uppercase"><i class="fas fa-download mr-1"></i> Planilha baixada — aguardando resposta</span>`
+      : `<span class="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-1.5 rounded-md mr-auto uppercase"><i class="fas fa-hourglass-half mr-1"></i> Loja ainda não baixou</span>`;
   }
   if (t.status === "respondido") {
-    acoes = `<button onclick="fecharModalDetalhe(); abrirModalPedido('transferencia', '${t.id}')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-sm text-xs font-bold uppercase tracking-wide transition-colors whitespace-nowrap">
+    acoes = `<button onclick="fecharModalDetalhe(); abrirModalPedido('transferencia', '${t.id}')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-md text-xs font-bold uppercase tracking-wide transition-colors whitespace-nowrap">
                <i class="fas fa-clipboard-check mr-1"></i> Registrar nº do pedido
              </button>`;
   }
@@ -1516,10 +1582,18 @@ function abrirModalDetalheTransf(id) {
   }
 
   $("modal-detalhe-conteudo").innerHTML = `
-    <h2 class="text-lg font-bold text-slate-800 mb-1">Sugestão de transferência</h2>
-    <div class="flex items-center gap-2 mb-3 flex-wrap">
-      <span class="font-bold text-sm text-slate-800">${nomeLoja(t.filial)}</span>
-      ${badgeTransf(t)}
+    <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-3.5 mb-4">
+      <div>
+        <h2 class="text-lg font-bold text-slate-800 mb-1">Sugestão de transferência</h2>
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="font-bold text-sm text-slate-800">${nomeLoja(t.filial)}</span>
+          ${badgeTransf(t)}
+        </div>
+      </div>
+      <button type="button" onclick="fecharModalDetalhe()"
+              class="z-20 w-8 h-8 flex items-center justify-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors text-xl font-medium leading-none flex-shrink-0 outline-none">
+        &times;
+      </button>
     </div>
     <div class="flex flex-col gap-3">
       ${blocoFase("Sugestão enviada", [
@@ -1556,8 +1630,16 @@ function abrirModalDia(ano, mes, dia) {
   box.classList.add("max-w-2xl");
 
   $("modal-detalhe-conteudo").innerHTML = `
-    <h2 class="text-lg font-bold text-slate-800 mb-1">${inicio.toLocaleDateString("pt-BR")}</h2>
-    <p class="text-xs text-slate-500 mb-4">${sugs.length} sugestão(ões) · ${vends.length} pedido(s) avulso(s)</p>
+    <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-3.5 mb-4">
+      <div>
+        <h2 class="text-lg font-bold text-slate-800">${inicio.toLocaleDateString("pt-BR")}</h2>
+        <p class="text-xs text-slate-500 mt-0.5">${sugs.length} sugestão(ões) · ${vends.length} pedido(s) avulso(s)</p>
+      </div>
+      <button type="button" onclick="fecharModalDetalhe()"
+              class="z-20 w-8 h-8 flex items-center justify-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors text-xl font-medium leading-none flex-shrink-0 outline-none">
+        &times;
+      </button>
+    </div>
 
     ${sugs.length ? `
       <p class="text-[10px] font-extrabold uppercase tracking-wide text-slate-400 mb-1.5 flex items-center gap-1.5">
@@ -1565,14 +1647,14 @@ function abrirModalDia(ano, mes, dia) {
       </p>
       <div class="flex flex-col gap-2 mb-4">
         ${sugs.map(t => `
-          <div class="border border-slate-200 rounded-sm p-3 flex justify-between items-center gap-2 flex-wrap hover:bg-slate-50 transition-colors">
+          <div onclick="fecharModalDetalhe(); abrirModalDetalheTransf('${t.id}')" class="border border-slate-200 rounded-md p-3 flex justify-between items-center gap-2 flex-wrap hover:bg-slate-50 cursor-pointer transition-colors">
             <div class="flex items-baseline gap-2 flex-wrap min-w-0">
               <span class="text-sm font-bold text-slate-800">${nomeLoja(t.filial)}</span>
               <span class="text-[11px] text-slate-400">${new Date(t.data_envio).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>
             </div>
             <div class="flex items-center gap-2 flex-shrink-0">
               ${badgeTransf(t)}
-              <button onclick="fecharModalDetalhe(); abrirModalDetalheTransf('${t.id}')" class="border border-slate-300 text-slate-600 hover:bg-slate-100 hover:text-blue-700 px-3 py-1.5 rounded-sm text-[11px] font-bold uppercase tracking-wide transition-colors whitespace-nowrap">Ver detalhes</button>
+              <i class="fas fa-chevron-right text-slate-300 text-xs"></i>
             </div>
           </div>`).join("")}
       </div>` : ""}
@@ -1583,7 +1665,7 @@ function abrirModalDia(ano, mes, dia) {
       </p>
       <div class="flex flex-col gap-2">
         ${vends.map(v => `
-          <div class="border border-slate-200 rounded-sm p-3 flex justify-between items-center gap-2 flex-wrap hover:bg-slate-50 transition-colors">
+          <div onclick="fecharModalDetalhe(); abrirModalDetalheVenda('${v.id}')" class="border border-slate-200 rounded-md p-3 flex justify-between items-center gap-2 flex-wrap hover:bg-slate-50 cursor-pointer transition-colors">
             <div class="flex items-baseline gap-2 flex-wrap min-w-0">
               <span class="text-sm font-bold text-slate-800">${nomeLoja(v.filial_saida)} → ${nomeLoja(v.filial_destino)}</span>
               <span class="text-[11px] text-slate-500">(${escapeHtml(v.usuario_nome || nomeLoja(v.loja_id))})</span>
@@ -1591,7 +1673,7 @@ function abrirModalDia(ano, mes, dia) {
             </div>
             <div class="flex items-center gap-2 flex-shrink-0">
               ${badgeVenda(v)}
-              <button onclick="fecharModalDetalhe(); abrirModalDetalheVenda('${v.id}')" class="border border-slate-300 text-slate-600 hover:bg-slate-100 hover:text-blue-700 px-3 py-1.5 rounded-sm text-[11px] font-bold uppercase tracking-wide transition-colors whitespace-nowrap">Ver detalhes</button>
+              <i class="fas fa-chevron-right text-slate-300 text-xs"></i>
             </div>
           </div>`).join("")}
       </div>` : ""}
@@ -1621,9 +1703,7 @@ function renderizarTransferencias() {
     ].join(" ");
 
     return `
-      <div class="bg-white border border-slate-200 border-l-4 ${
-        t.status === "pedido" ? "border-l-green-600" : t.status === "respondido" ? "border-l-sky-500" : "border-l-amber-400"
-      } rounded-sm p-3.5 transition-colors hover:bg-slate-50">
+      <div onclick="abrirModalDetalheTransf('${t.id}')" class="bg-white border border-slate-200 rounded-md p-3.5 transition-colors hover:bg-slate-50 cursor-pointer">
         <div class="flex justify-between items-center gap-2 flex-wrap">
           <div class="flex items-baseline gap-2 flex-wrap min-w-0">
             <span class="font-bold text-sm text-slate-800">${nomeLoja(t.filial)}</span>
@@ -1631,9 +1711,7 @@ function renderizarTransferencias() {
           </div>
           <div class="flex items-center gap-2 flex-shrink-0">
             ${badgeTransf(t)}
-            <button onclick="abrirModalDetalheTransf('${t.id}')" class="border border-slate-300 text-slate-600 hover:bg-slate-100 hover:text-blue-700 px-3 py-1.5 rounded-sm text-[11px] font-bold uppercase tracking-wide transition-colors whitespace-nowrap">
-              <i class="fas fa-search mr-1"></i> Ver detalhes
-            </button>
+            <i class="fas fa-chevron-right text-slate-300 text-xs"></i>
           </div>
         </div>
       </div>`;
@@ -1653,9 +1731,9 @@ function adicionarLinhaPedido(numero = "", obs = "") {
   linha.className = "grid grid-cols-[1fr_1.4fr_auto] gap-2 items-start";
   linha.innerHTML = `
     <input type="text" placeholder="Nº do pedido *" value="${escapeHtml(numero)}"
-           class="pedido-numero border border-slate-300 rounded-sm p-2 text-sm outline-none focus:border-blue-500 font-mono">
+           class="pedido-numero border border-slate-300 rounded-md p-2 text-sm outline-none focus:border-blue-500 font-mono">
     <input type="text" placeholder="Observação (conteúdo do pedido)" value="${escapeHtml(obs)}"
-           class="pedido-obs border border-slate-300 rounded-sm p-2 text-sm outline-none focus:border-blue-500">
+           class="pedido-obs border border-slate-300 rounded-md p-2 text-sm outline-none focus:border-blue-500">
     <button type="button" onclick="this.closest('div').remove()" title="Remover"
             class="text-slate-300 hover:text-red-500 text-lg leading-none px-1 transition-colors">&times;</button>`;
   container.appendChild(linha);
@@ -1752,7 +1830,6 @@ function renderizarAprovacoes(lista) {
     badgeMenu.innerText = lista.length;
   }
 
-  // Abre o acordeão automaticamente quando há cadastros pendentes
   $("cfg-aprov")?.classList.remove("hidden");
   $("seta-cfg-aprov")?.classList.add("rotate-180");
 
@@ -1766,19 +1843,19 @@ function renderizarAprovacoes(lista) {
         <div class="flex items-center gap-2 lg:ml-auto flex-wrap">
           <div class="relative custom-dropdown w-52" id="dropdown-aprovar-${u.id}">
             <button type="button" onclick="toggleDropdown('aprovar-${u.id}')"
-                    class="w-full bg-blue-700 hover:bg-blue-800 text-white rounded-sm py-2 px-3 text-xs font-bold uppercase tracking-wide flex justify-between items-center transition-colors outline-none">
+                    class="w-full bg-blue-700 hover:bg-blue-800 text-white rounded-md py-2 px-3 text-xs font-bold uppercase tracking-wide flex justify-between items-center transition-colors outline-none">
               <span id="texto-aprovar-${u.id}" class="truncate pr-2 text-left">Aprovar como…</span>
               <svg class="seta w-3.5 h-3.5 flex-shrink-0 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
               </svg>
             </button>
-            <div id="lista-aprovar-${u.id}" class="hidden absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-sm shadow-lg max-h-48 overflow-y-auto custom-scrollbar">
+            <div id="lista-aprovar-${u.id}" class="hidden absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-md shadow-lg max-h-48 overflow-y-auto custom-scrollbar">
               <ul id="opcoes-aprovar-${u.id}" class="py-1 text-xs text-slate-700 font-bold"></ul>
             </div>
             <input type="hidden" id="input-aprovar-${u.id}" value="">
           </div>
           <button onclick="reprovarUsuario('${u.id}')" title="Recusar cadastro"
-                  class="border border-slate-200 text-red-600 hover:bg-red-50 px-3 py-2 rounded-sm text-xs font-bold transition-colors whitespace-nowrap">
+                  class="border border-slate-200 text-red-600 hover:bg-red-50 px-3 py-2 rounded-md text-xs font-bold transition-colors whitespace-nowrap">
             <i class="fas fa-times"></i>
           </button>
         </div>
@@ -1823,7 +1900,7 @@ function renderizarUsuarios(lista) {
         <span class="text-xs text-slate-400 ml-2">${escapeHtml(u.email)}</span>
       </div>
       <div class="flex items-center gap-2">
-        <span class="text-[10px] font-bold uppercase px-2 py-1 rounded-sm ${u.role === "admin" ? "bg-purple-50 text-purple-700 border border-purple-200" : "bg-slate-100 text-slate-600 border border-slate-200"}">${u.role}</span>
+        <span class="text-[10px] font-bold uppercase px-2 py-1 rounded ${u.role === "admin" ? "bg-purple-50 text-purple-700 border border-purple-200" : "bg-slate-100 text-slate-600 border border-slate-200"}">${u.role}</span>
         <span class="text-[11px] text-slate-400">${escapeHtml(nomeLoja(u.filial))}</span>
       </div>
     </div>`).join("");
@@ -1882,13 +1959,13 @@ function renderizarFiliaisConfig() {
             <label class="block text-[9px] font-bold text-slate-400 uppercase tracking-wide mb-1">Periodicidade</label>
             <div class="relative custom-dropdown" id="dropdown-periodicidade-${escapeHtml(f.id)}">
               <button type="button" onclick="toggleDropdown('periodicidade-${escapeHtml(f.id)}')"
-                      class="w-full bg-white border border-slate-300 rounded-sm py-2 px-3 text-xs font-bold text-slate-700 flex justify-between items-center hover:border-blue-400 transition-all outline-none">
+                      class="w-full bg-white border border-slate-300 rounded-md py-2 px-3 text-xs font-bold text-slate-700 flex justify-between items-center hover:border-blue-400 transition-all outline-none">
                 <span id="texto-periodicidade-${escapeHtml(f.id)}" class="truncate pr-2 text-left"></span>
                 <svg class="seta w-3.5 h-3.5 text-slate-500 flex-shrink-0 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
                 </svg>
               </button>
-              <div id="lista-periodicidade-${escapeHtml(f.id)}" class="hidden absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-sm shadow-lg max-h-48 overflow-y-auto custom-scrollbar">
+              <div id="lista-periodicidade-${escapeHtml(f.id)}" class="hidden absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-md shadow-lg max-h-48 overflow-y-auto custom-scrollbar">
                 <ul id="opcoes-periodicidade-${escapeHtml(f.id)}" class="py-1 text-xs text-slate-700 font-bold"></ul>
               </div>
               <input type="hidden" id="input-periodicidade-${escapeHtml(f.id)}" value="">
@@ -1898,13 +1975,13 @@ function renderizarFiliaisConfig() {
             <label class="block text-[9px] font-bold text-slate-400 uppercase tracking-wide mb-1">Dia de atendimento</label>
             <div class="relative custom-dropdown" id="dropdown-diadasemana-${escapeHtml(f.id)}">
               <button type="button" onclick="toggleDropdown('diadasemana-${escapeHtml(f.id)}')"
-                      class="w-full bg-white border border-slate-300 rounded-sm py-2 px-3 text-xs font-bold text-slate-700 flex justify-between items-center hover:border-blue-400 transition-all outline-none">
+                      class="w-full bg-white border border-slate-300 rounded-md py-2 px-3 text-xs font-bold text-slate-700 flex justify-between items-center hover:border-blue-400 transition-all outline-none">
                 <span id="texto-diadasemana-${escapeHtml(f.id)}" class="truncate pr-2 text-left"></span>
                 <svg class="seta w-3.5 h-3.5 text-slate-500 flex-shrink-0 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
                 </svg>
               </button>
-              <div id="lista-diadasemana-${escapeHtml(f.id)}" class="hidden absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-sm shadow-lg max-h-48 overflow-y-auto custom-scrollbar">
+              <div id="lista-diadasemana-${escapeHtml(f.id)}" class="hidden absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-md shadow-lg max-h-48 overflow-y-auto custom-scrollbar">
                 <ul id="opcoes-diadasemana-${escapeHtml(f.id)}" class="py-1 text-xs text-slate-700 font-bold"></ul>
               </div>
               <input type="hidden" id="input-diadasemana-${escapeHtml(f.id)}" value="">
@@ -1913,16 +1990,16 @@ function renderizarFiliaisConfig() {
           <div>
             <label class="block text-[9px] font-bold text-slate-400 uppercase tracking-wide mb-1">Início do ciclo</label>
             <input type="date" id="ciclo-inicio-${escapeHtml(f.id)}" value="${f.ciclo_inicio || ""}"
-                   class="w-full bg-white border border-slate-300 rounded-sm py-2 px-3 text-xs font-bold text-slate-700 outline-none hover:border-blue-400 focus:border-blue-500 transition-all">
+                   class="w-full bg-white border border-slate-300 rounded-md py-2 px-3 text-xs font-bold text-slate-700 outline-none hover:border-blue-400 focus:border-blue-500 transition-all">
           </div>
         </div>
         <div class="flex gap-2">
           <button onclick="abrirModalEditarFilial('${escapeHtml(f.id)}')"
-                  class="border border-slate-300 text-slate-600 hover:bg-slate-100 px-3 py-2 rounded-sm text-xs font-bold transition-colors whitespace-nowrap">
+                  class="border border-slate-300 text-slate-600 hover:bg-slate-100 px-3 py-2 rounded-md text-xs font-bold transition-colors whitespace-nowrap">
             <i class="fas fa-pen mr-1"></i> Editar
           </button>
           <button onclick="excluirFilial('${escapeHtml(f.id)}')"
-                  class="border border-slate-200 text-red-600 hover:bg-red-50 px-3 py-2 rounded-sm text-xs font-bold transition-colors whitespace-nowrap">
+                  class="border border-slate-200 text-red-600 hover:bg-red-50 px-3 py-2 rounded-md text-xs font-bold transition-colors whitespace-nowrap">
             <i class="fas fa-trash mr-1"></i> Excluir
           </button>
         </div>
@@ -2064,16 +2141,16 @@ function renderizarRegras() {
   container.innerHTML = regrasCache.map(r => `
     <div class="flex items-center justify-between gap-3 py-2.5 border-b border-slate-100 last:border-0 flex-wrap">
       <div class="flex items-center gap-2 flex-wrap text-xs font-bold text-slate-700">
-        <span class="bg-slate-100 border border-slate-200 px-2 py-1 rounded-sm">${nomeLoja(r.filial_saida)}</span>
+        <span class="bg-slate-100 border border-slate-200 px-2 py-1 rounded">${nomeLoja(r.filial_saida)}</span>
         <i class="fas fa-arrow-right text-slate-300"></i>
-        <span class="bg-slate-100 border border-slate-200 px-2 py-1 rounded-sm">${nomeLoja(r.filial_destino)}</span>
+        <span class="bg-slate-100 border border-slate-200 px-2 py-1 rounded">${nomeLoja(r.filial_destino)}</span>
         ${r.motivo ? `<span class="font-normal text-slate-400">· ${escapeHtml(r.motivo)}</span>` : ""}
       </div>
       <div class="flex gap-2">
-        <button onclick="editarRegra('${r.id}')" class="border border-slate-300 text-slate-600 hover:bg-slate-100 px-3 py-1.5 rounded-sm text-xs font-bold transition-colors whitespace-nowrap">
+        <button onclick="editarRegra('${r.id}')" class="border border-slate-300 text-slate-600 hover:bg-slate-100 px-3 py-1.5 rounded-md text-xs font-bold transition-colors whitespace-nowrap">
           <i class="fas fa-pen mr-1"></i> Editar
         </button>
-        <button onclick="excluirRegra('${r.id}')" class="border border-slate-200 text-red-600 hover:bg-red-50 px-3 py-1.5 rounded-sm text-xs font-bold transition-colors whitespace-nowrap">
+        <button onclick="excluirRegra('${r.id}')" class="border border-slate-200 text-red-600 hover:bg-red-50 px-3 py-1.5 rounded-md text-xs font-bold transition-colors whitespace-nowrap">
           <i class="fas fa-trash mr-1"></i> Excluir
         </button>
       </div>
