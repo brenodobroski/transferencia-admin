@@ -29,6 +29,7 @@ let filtroStatusTransf = "";
 let filtroStatusVenda = "";
 let buscaVenda = "";
 let triagemVendaId = null;
+let detalheTransfId = null;
 
 /* ---------- Utilitários ---------- */
 function $(id) { return document.getElementById(id); }
@@ -136,13 +137,19 @@ document.addEventListener("click", e => {
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   document.querySelectorAll('[id^="modal-"]').forEach(modal => {
-    if (!modal.classList.contains("hidden")) modal.classList.add("hidden");
+    if (!modal.classList.contains("hidden")) {
+      if (modal.id === "modal-detalhe") fecharModalDetalhe();
+      else modal.classList.add("hidden");
+    }
   });
 });
 
 document.querySelectorAll('[id^="modal-"]').forEach(modal => {
   modal.addEventListener("click", e => {
-    if (e.target === modal) modal.classList.add("hidden");
+    if (e.target === modal) {
+      if (modal.id === "modal-detalhe") fecharModalDetalhe();
+      else modal.classList.add("hidden");
+    }
   });
 });
 
@@ -287,7 +294,7 @@ function mudarAba(aba) {
     inicio:    ["Início", "Central de triagem e acompanhamento das transferências."],
     vendas:    ["Pedidos Avulsos", "Analise solicitações das lojas, peça ajustes ou aprove com o número do pedido."],
     calendario:["Calendário", "Controle de datas de atendimento por filial."],
-    sugestoes: ["Sugestões de Transferência", "Disponível em breve."],
+    sugestoes: ["Sugestões de Transferência", "Envie planilhas de sugestão para as filiais e grave os pedidos após o retorno da loja."],
     config:    ["Configurações", "Aprove cadastros, gerencie filiais e regras de bloqueio."]
   };
   $("titulo-pagina").innerText = titulos[aba][0];
@@ -442,13 +449,21 @@ async function renderizarInicio() {
   const ajusteSolicitado = vendas.filter(v => v.status === "negado");
   const reenviados = vendas.filter(v => ehReenviado(v));
   const aprovados = vendas.filter(v => v.status === "aprovado");
+  const sugestoesRespondidas = transf.filter(t => t.status === "respondido");
 
-  // Atualiza contador na sidebar
+  // Atualiza contador de Pedidos Avulsos na sidebar
   const totalPendentes = aguardandoAnalise.length + reenviados.length;
   const badgeMenu = $("badge-menu-vendas");
   if (badgeMenu) {
     badgeMenu.innerText = totalPendentes;
     badgeMenu.classList.toggle("hidden", totalPendentes === 0);
+  }
+
+  // Atualiza contador de Sugestões prontas para gravar na sidebar (caso o badge exista no HTML)
+  const badgeMenuSug = $("badge-menu-sugestoes");
+  if (badgeMenuSug) {
+    badgeMenuSug.innerText = sugestoesRespondidas.length;
+    badgeMenuSug.classList.toggle("hidden", sugestoesRespondidas.length === 0);
   }
 
   const card = (numero, rotulo, cor, icone) => `
@@ -467,26 +482,47 @@ async function renderizarInicio() {
     card(reenviados.length, "reenviados pela loja", "border-t-blue-500", "fa-reply") +
     card(aprovados.length, "aprovados", "border-t-green-500", "fa-check-circle");
 
-  renderizarFilaTriagem([...reenviados, ...aguardandoAnalise]);
+  renderizarFilaTriagem([...reenviados, ...aguardandoAnalise], sugestoesRespondidas);
   renderizarAgenda();
   renderizarAtividade(transf, vendas);
   renderizarCalendario();
 }
 
-function renderizarFilaTriagem(listaPendentes) {
+function renderizarFilaTriagem(listaPendentes, sugestoesRespondidas = []) {
   const container = $("fila-triagem");
   if (!container) return;
 
-  if (listaPendentes.length === 0) {
+  if (listaPendentes.length === 0 && sugestoesRespondidas.length === 0) {
     container.innerHTML = `
       <div class="py-10 text-center">
         <p class="text-sm font-semibold text-slate-500">Tudo em dia por aqui</p>
-        <p class="text-xs text-slate-400 mt-0.5">Nenhum pedido avulso aguardando análise no momento.</p>
+        <p class="text-xs text-slate-400 mt-0.5">Nenhum pedido avulso ou sugestão aguardando análise no momento.</p>
       </div>`;
     return;
   }
 
-  container.innerHTML = `<div class="divide-y divide-slate-100">` + listaPendentes.slice(0, 8).map(v => {
+  const htmlSugestoes = sugestoesRespondidas.slice(0, 4).map(t => {
+    const ehMudanca = t.resposta_tipo === "mudanca" || Boolean(t.resposta_arquivo_nome);
+    return `
+      <div onclick="abrirModalDetalheTransf('${t.id}')" class="px-5 py-3.5 bg-sky-50/30 hover:bg-sky-50/70 transition-colors cursor-pointer flex items-center justify-between gap-4">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-[10px] font-bold uppercase tracking-wide text-sky-700 bg-sky-100 px-2 py-0.5 rounded">Sugestão</span>
+            <span class="font-bold text-sm text-slate-900">${nomeLoja(t.filial)}</span>
+          </div>
+          <p class="text-xs text-slate-500 mt-0.5 truncate">
+            ${escapeHtml(t.respondido_por || nomeLoja(t.filial))} · ${dataHoraBr(t.resposta_data || t.data_envio)}
+            <span class="text-slate-700 font-medium"> · ${ehMudanca ? `Planilha ajustada: ${escapeHtml(t.resposta_arquivo_nome || "")}` : "Sugestão aceita sem alterações"}</span>
+          </p>
+        </div>
+        <div class="flex items-center gap-3 flex-shrink-0">
+          ${badgeTransf(t)}
+          <span class="text-xs font-semibold text-blue-700 hidden sm:inline">Gravar pedidos →</span>
+        </div>
+      </div>`;
+  }).join("");
+
+  const htmlVendas = listaPendentes.slice(0, 8).map(v => {
     const diaInfo = diaAtendimentoFilial(v.loja_id);
     const itensResumo = resumirItensInline(v.itens);
 
@@ -507,7 +543,9 @@ function renderizarFilaTriagem(listaPendentes) {
           <span class="text-xs font-semibold text-blue-700 hidden sm:inline">Analisar →</span>
         </div>
       </div>`;
-  }).join("") + `</div>`;
+  }).join("");
+
+  container.innerHTML = `<div class="divide-y divide-slate-100">${htmlSugestoes}${htmlVendas}</div>`;
 }
 
 /* =========================================================
@@ -672,13 +710,14 @@ function renderizarAtividade(transf, vendas) {
       onclick: `abrirModalDetalheTransf('${t.id}')`
     });
     if (t.resposta_data) {
+      const ehMudanca = t.resposta_tipo === "mudanca" || Boolean(t.resposta_arquivo_nome);
       eventos.push({
         data: t.resposta_data,
         autor: t.respondido_por || nomeLoja(t.filial),
-        acao: "devolveu planilha de",
+        acao: ehMudanca ? "sugeriu mudança na planilha de" : "aceitou a sugestão de",
         alvo: nomeLoja(t.filial),
-        badge: "Respondida",
-        corBadge: "text-sky-700 bg-sky-50",
+        badge: ehMudanca ? "Mudança sugerida" : "Aceita",
+        corBadge: ehMudanca ? "text-amber-700 bg-amber-50" : "text-blue-700 bg-blue-50",
         onclick: `abrirModalDetalheTransf('${t.id}')`
       });
     }
@@ -686,9 +725,9 @@ function renderizarAtividade(transf, vendas) {
       eventos.push({
         data: t.data_pedido,
         autor: t.pedido_por || "Equipe Transferência",
-        acao: "registrou pedido da sugestão de",
+        acao: "gravou pedido da sugestão de",
         alvo: nomeLoja(t.filial),
-        badge: "Finalizado",
+        badge: "Gravado",
         corBadge: "text-green-700 bg-green-50",
         onclick: `abrirModalDetalheTransf('${t.id}')`
       });
@@ -782,13 +821,13 @@ function renderizarAtividade(transf, vendas) {
 }
 
 /* =========================================================
-   ABA: SUGESTÕES (em breve — código preservado)
+   ABA: SUGESTÕES — ENVIO PARA A FILIAL (SEM FILIAL DE SAÍDA)
    ========================================================= */
 function renderizarDropdownFilial() {
   preencherDropdown(
     "sugestao-filial",
     filiaisAtivas().map(f => ({ valor: f.id, texto: nomeLoja(f.id) })),
-    $("input-sugestao-filial").value,
+    $("input-sugestao-filial")?.value,
     "— Selecione a filial —"
   );
 }
@@ -852,9 +891,9 @@ function renderizarFiltros() {
   preencherDropdown("filtro-vendas", ops, filtroVenda);
   preencherDropdown("filtro-status", [
     { valor: "", texto: "Todas as situações" },
-    { valor: "sugerido", texto: "Aguardando loja (pendente de devolução)" },
-    { valor: "respondido", texto: "Respondida (aguardando pedido)" },
-    { valor: "pedido", texto: "Pedido registrado" }
+    { valor: "sugerido", texto: "Aguardando loja (pendente de retorno)" },
+    { valor: "respondido", texto: "Retornada pela loja (gravar pedidos)" },
+    { valor: "pedido", texto: "Pedidos gravados" }
   ], filtroStatusTransf);
   preencherDropdown("filtro-status-venda", [
     { valor: "", texto: "Todas as situações" },
@@ -879,10 +918,18 @@ function preencherDropdownsRegra() {
 
 function badgeTransf(t) {
   if (t.status === "pedido")
-    return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-green-700 bg-green-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-green-600"></span>Finalizado</span>`;
-  if (t.status === "respondido")
-    return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-sky-700 bg-sky-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-sky-600"></span>Respondida</span>`;
-  return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>Aguardando loja</span>`;
+    return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-green-700 bg-green-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-green-600"></span>Pedidos gravados</span>`;
+  if (t.status === "respondido") {
+    const ehMudanca = t.resposta_tipo === "mudanca" || Boolean(t.resposta_arquivo_nome);
+    if (ehMudanca) {
+      return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>Mudança sugerida</span>`;
+    }
+    return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-blue-600"></span>Aceita pela loja</span>`;
+  }
+  if (t.baixado_pela_loja) {
+    return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-sky-700 bg-sky-50 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-sky-500"></span>Baixada pela loja</span>`;
+  }
+  return `<span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-full whitespace-nowrap"><span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span>Aguardando loja</span>`;
 }
 
 function badgeVenda(v) {
@@ -910,6 +957,7 @@ function resumirItensInline(itens) {
 function fecharModalDetalhe() {
   $("modal-detalhe").classList.add("hidden");
   triagemVendaId = null;
+  detalheTransfId = null;
 }
 
 function renderizarTabelaItens(itens) {
@@ -1069,6 +1117,7 @@ function abrirModalDetalheVenda(id) {
   const v = vendasCache[id];
   if (!v) return;
   triagemVendaId = id;
+  detalheTransfId = null;
 
   const box = $("modal-detalhe-box");
   const podeAnalisar = v.status === "pendente";
@@ -1540,7 +1589,7 @@ function renderizarVendas() {
 }
 
 /* =========================================================
-   SUGESTÕES — MODAL DETALHES E MODAL Nº PEDIDO (Preservados)
+   SUGESTÕES — MODAL UNIFICADO (TIMELINE + GRAVAR PEDIDOS + OBS GERAL)
    ========================================================= */
 function blocoPedidos(pedidos) {
   return `<div class="rounded-md border border-green-200 bg-green-50 px-2.5 py-2 flex flex-col gap-0.5">
@@ -1557,60 +1606,334 @@ function blocoFase(titulo, linhas) {
   </div>`;
 }
 
+function renderizarTimelineSugestao(t) {
+  const pedidosT = Array.isArray(t.pedidos) ? t.pedidos : [];
+  const obsGeralSalva = t.obs_geral || pedidosT.find(p => p.obs_geral)?.obs_geral || "";
+  const ehMudanca = t.resposta_tipo === "mudanca" || Boolean(t.resposta_arquivo_nome);
+
+  const eventos = [
+    {
+      data: t.data_envio,
+      autor: t.enviado_por || "Admin",
+      badge: "Sugestão enviada",
+      corPonto: "bg-slate-700",
+      corBadge: "bg-slate-100 text-slate-700 border-slate-300",
+      texto: t.obs_sugestao || null,
+      arquivo: t.arquivo_nome ? { nome: t.arquivo_nome, tipo: "sugestao" } : null,
+      statusDownload: t.status === "sugerido"
+        ? (t.baixado_pela_loja ? "Planilha já baixada pela loja" : "Aguardando a loja baixar a planilha")
+        : null
+    }
+  ];
+
+  if (t.status === "respondido" || t.status === "pedido" || t.resposta_data) {
+    eventos.push({
+      data: t.resposta_data || t.data_envio,
+      autor: t.respondido_por || nomeLoja(t.filial),
+      badge: ehMudanca ? "Mudança sugerida pela loja" : "Sugestão aceita pela loja",
+      corPonto: ehMudanca ? "bg-amber-500" : "bg-blue-600",
+      corBadge: ehMudanca
+        ? "bg-amber-50 text-amber-700 border-amber-200"
+        : "bg-blue-50 text-blue-700 border-blue-200",
+      texto: t.resposta_obs || (ehMudanca ? "Planilha ajustada enviada pela loja." : "A loja aceitou a sugestão integralmente."),
+      arquivo: t.resposta_arquivo_nome ? { nome: t.resposta_arquivo_nome, tipo: "resposta" } : null
+    });
+  }
+
+  if (t.status === "pedido") {
+    eventos.push({
+      data: t.data_pedido || t.data_envio,
+      autor: t.pedido_por || "Equipe Transferência",
+      badge: "Pedidos gravados",
+      corPonto: "bg-green-600",
+      corBadge: "bg-green-50 text-green-700 border-green-200",
+      obsGeral: obsGeralSalva || null,
+      pedidos: pedidosT
+    });
+  }
+
+  return `<div class="py-1">` + eventos.map((ev, idx) => {
+    const ultimo = idx === eventos.length - 1;
+
+    const anexoHtml = ev.arquivo ? `
+      <div class="flex flex-wrap gap-1.5 mt-2">
+        <a href="#" onclick="event.preventDefault(); baixarTransfPorId('${t.id}', '${ev.arquivo.tipo}')"
+           class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-[11px] font-semibold text-slate-700 hover:text-blue-700 transition-colors">
+          <i class="fas fa-file-excel text-emerald-600"></i>
+          <span class="truncate max-w-[240px]">${escapeHtml(ev.arquivo.nome)}</span>
+          <i class="fas fa-download text-[10px] text-slate-400"></i>
+        </a>
+      </div>` : "";
+
+    const downloadTagHtml = ev.statusDownload ? `
+      <p class="text-[11px] font-medium mt-1.5 ${t.baixado_pela_loja ? "text-sky-700" : "text-amber-700"}">
+        <i class="fas ${t.baixado_pela_loja ? "fa-check-circle" : "fa-hourglass-half"} mr-1"></i>${ev.statusDownload}
+      </p>` : "";
+
+    const obsGeralHtml = ev.obsGeral ? `
+      <div class="mt-2 bg-slate-50 border border-slate-200 rounded-md px-2.5 py-2">
+        <span class="text-[9px] font-extrabold uppercase tracking-wide text-slate-400 block mb-0.5">Observação geral do Admin</span>
+        <p class="text-xs text-slate-700 leading-relaxed whitespace-pre-line">${escapeHtml(ev.obsGeral)}</p>
+      </div>` : "";
+
+    const pedidosHtml = (ev.pedidos || []).length ? `
+      <div class="mt-2 space-y-1.5">
+        ${ev.pedidos.map(p => `
+          <div class="flex items-center justify-between gap-2 bg-green-50/70 border border-green-200 rounded-md px-2.5 py-1.5">
+            <div class="text-xs text-green-900 truncate">
+              <span class="font-mono font-bold">${escapeHtml(p.numero)}</span>
+              ${p.obs ? `<span class="text-green-700 ml-1.5">— ${escapeHtml(p.obs)}</span>` : ""}
+            </div>
+            <button type="button" onclick="copiarTexto('${escapeHtml(p.numero)}')"
+                    class="text-[10px] font-bold uppercase tracking-wide text-green-700 hover:text-green-900 bg-white border border-green-200 px-2 py-0.5 rounded flex-shrink-0">
+              <i class="fas fa-copy mr-1"></i>Copiar
+            </button>
+          </div>`).join("")}
+      </div>` : "";
+
+    return `
+      <div class="relative pl-6 ${ultimo ? "" : "pb-5"}">
+        ${ultimo ? "" : `<span class="absolute left-[5px] top-3 bottom-0 w-[2px] bg-slate-200"></span>`}
+        <span class="absolute left-0 top-1.5 w-3 h-3 rounded-full ${ev.corPonto} ring-4 ring-white"></span>
+
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded border ${ev.corBadge}">
+            ${ev.badge}
+          </span>
+          <span class="text-xs font-bold text-slate-900">${escapeHtml(ev.autor)}</span>
+          <span class="text-[11px] text-slate-400">· ${dataHoraBr(ev.data)}</span>
+        </div>
+
+        ${ev.texto ? `<p class="text-xs text-slate-600 mt-1.5 leading-relaxed whitespace-pre-line">${escapeHtml(ev.texto)}</p>` : ""}
+        ${anexoHtml}
+        ${downloadTagHtml}
+        ${obsGeralHtml}
+        ${pedidosHtml}
+      </div>`;
+  }).join("") + `</div>`;
+}
+
 function abrirModalDetalheTransf(id) {
   const t = transferenciasCache[id];
   if (!t) return;
-  const pedidosT = Array.isArray(t.pedidos) ? t.pedidos : [];
+  detalheTransfId = id;
+  triagemVendaId = null;
+
   const box = $("modal-detalhe-box");
-  box.classList.remove("max-w-4xl");
-  box.classList.add("max-w-2xl");
+  const diaInfo = diaAtendimentoFilial(t.filial);
+  const prontaParaGravar = t.status === "respondido";
+  const aguardandoLoja = t.status === "sugerido";
 
-  let rodape = "";
-  let acoes = "";
-  if (t.status === "sugerido") {
-    acoes = t.baixado_pela_loja
-      ? `<span class="text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-2 py-1.5 rounded-md mr-auto uppercase"><i class="fas fa-download mr-1"></i> Planilha baixada — aguardando resposta</span>`
-      : `<span class="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-1.5 rounded-md mr-auto uppercase"><i class="fas fa-hourglass-half mr-1"></i> Loja ainda não baixou</span>`;
-  }
-  if (t.status === "respondido") {
-    acoes = `<button onclick="fecharModalDetalhe(); abrirModalPedido('transferencia', '${t.id}')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-md text-xs font-bold uppercase tracking-wide transition-colors whitespace-nowrap">
-               <i class="fas fa-clipboard-check mr-1"></i> Registrar nº do pedido
-             </button>`;
-  }
-  if (t.status === "pedido") {
-    rodape = `<p class="text-[11px] text-slate-500"><strong class="text-green-700">Concluído em:</strong> ${dataHoraBr(t.data_pedido)} &nbsp;·&nbsp; <strong>por:</strong> ${escapeHtml(t.pedido_por || "Admin")}</p>`;
-  }
-
-  $("modal-detalhe-conteudo").innerHTML = `
-    <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-3.5 mb-4">
-      <div>
-        <h2 class="text-lg font-bold text-slate-800 mb-1">Sugestão de transferência</h2>
-        <div class="flex items-center gap-2 flex-wrap">
-          <span class="font-bold text-sm text-slate-800">${nomeLoja(t.filial)}</span>
+  const headerModal = `
+    <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-4 mb-5">
+      <div class="min-w-0">
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <h2 class="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
+            Sugestão de transferência · ${nomeLoja(t.filial)}
+          </h2>
           ${badgeTransf(t)}
         </div>
+        <p class="text-xs text-slate-500 mt-1 flex items-center gap-1.5 flex-wrap">
+          <span>Enviada por <strong class="text-slate-700">${escapeHtml(t.enviado_por || "Admin")}</strong> em ${dataHoraBr(t.data_envio)}</span>
+          ${diaInfo ? `<span>· Atendimento: <strong class="${diaInfo.ehHoje ? "text-emerald-700" : "text-slate-700"}">${diaInfo.label}${diaInfo.ehHoje ? " (Hoje)" : ""}</strong></span>` : ""}
+        </p>
       </div>
-      <button type="button" onclick="fecharModalDetalhe()"
+      <button type="button" onclick="fecharModalDetalhe()" title="Fechar (ESC)"
               class="z-20 w-8 h-8 flex items-center justify-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors text-xl font-medium leading-none flex-shrink-0 outline-none">
         &times;
       </button>
-    </div>
-    <div class="flex flex-col gap-3">
-      ${blocoFase("Sugestão enviada", [
-        `<p class="text-[11px] text-slate-500"><i class="fas fa-paperclip text-slate-300 mr-1"></i><a href="#" onclick="event.preventDefault(); baixarTransfPorId('${t.id}', 'sugestao')" class="text-blue-700 font-bold">${escapeHtml(t.arquivo_nome)}</a> <span class="text-slate-400">· ${dataHoraBr(t.data_envio)} por ${escapeHtml(t.enviado_por || "Admin")}</span></p>`,
-        t.obs_sugestao ? `<p class="text-[11px] text-slate-500"><i class="fas fa-comment-dots text-blue-300 mr-1"></i>${escapeHtml(t.obs_sugestao)}</p>` : ""
-      ])}
-      ${blocoFase("Sugestão ajustada pela loja", [
-        t.resposta_arquivo_nome
-          ? `<p class="text-[11px] text-slate-500"><i class="fas fa-paperclip text-slate-300 mr-1"></i><a href="#" onclick="event.preventDefault(); baixarTransfPorId('${t.id}', 'resposta')" class="text-blue-700 font-bold">${escapeHtml(t.resposta_arquivo_nome)}</a> <span class="text-slate-400">· ${dataHoraBr(t.resposta_data)} por ${escapeHtml(t.respondido_por || "Loja")}</span></p>`
-          : `<p class="text-[11px] text-slate-400 italic">Ainda não devolvida</p>`,
-        t.resposta_obs ? `<p class="text-[11px] text-slate-500"><i class="fas fa-comment-dots text-sky-400 mr-1"></i>${escapeHtml(t.resposta_obs)}</p>` : ""
-      ])}
-      ${pedidosT.length ? `<div><span class="text-slate-400 font-bold uppercase text-[9px] tracking-wide block mb-1">Pedidos registrados</span>${blocoPedidos(pedidosT)}</div>` : ""}
-      ${rodape}
-    </div>
-    ${acoes ? `<div class="flex justify-end items-center gap-2 pt-4 flex-wrap">${acoes}</div>` : ""}`;
+    </div>`;
+
+  if (prontaParaGravar) {
+    box.classList.remove("max-w-2xl");
+    box.classList.add("max-w-4xl");
+
+    $("modal-detalhe-conteudo").innerHTML = `
+      ${headerModal}
+      <div class="grid grid-cols-1 lg:grid-cols-[1.25fr_1fr] gap-6 items-start">
+        <!-- Coluna Esquerda: Histórico da Sugestão + Planilhas para Download -->
+        <div class="min-w-0">
+          ${renderizarTimelineSugestao(t)}
+        </div>
+
+        <!-- Coluna Direita: Gravar Pedidos + Obs individual + Obs Geral -->
+        <div class="bg-slate-50 border border-slate-200 rounded-md p-4 lg:sticky lg:top-0 space-y-3">
+          <div class="flex items-center gap-2">
+            <i class="fas fa-clipboard-check text-green-600"></i>
+            <p class="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">Gravar pedidos da sugestão</p>
+          </div>
+          <p class="text-xs text-slate-500 leading-relaxed">
+            Informe o(s) pedido(s) gravado(s), a observação de cada pedido e uma observação geral sobre o atendimento.
+          </p>
+
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wide text-slate-500 mb-1.5">Pedidos gravados <span class="text-red-500">*</span></label>
+            <div id="sugestao-pedidos-linhas" class="space-y-2 max-h-48 overflow-y-auto custom-scrollbar pr-0.5"></div>
+            <button type="button" onclick="adicionarLinhaPedidoSugestao()"
+                    class="mt-2 w-full border border-dashed border-slate-300 bg-white hover:border-blue-400 hover:text-blue-700 text-slate-500 text-xs font-bold py-2 rounded-md transition-colors">
+              <i class="fas fa-plus mr-1"></i> Adicionar outro pedido
+            </button>
+          </div>
+
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wide text-slate-500 mb-1">Observação geral (opcional)</label>
+            <textarea id="input-sugestao-obs-geral" rows="3"
+                      placeholder="Ex.: Sugestão aceita integralmente / Item XYZ não foi incluído por falta de saldo..."
+                      class="w-full bg-white border border-slate-300 rounded-md p-2.5 text-xs outline-none focus:border-blue-500"></textarea>
+          </div>
+
+          <p id="msg-gravar-sugestao" class="text-xs text-red-600 font-medium hidden"></p>
+
+          <button type="button" onclick="confirmarGravacaoSugestao()" id="btn-gravar-sugestao"
+                  class="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-2.5 rounded-md uppercase text-xs tracking-wider transition-colors">
+            <i class="fas fa-check-circle mr-1"></i> Gravar pedido(s)
+          </button>
+        </div>
+      </div>`;
+
+    adicionarLinhaPedidoSugestao();
+  } else if (aguardandoLoja) {
+    box.classList.remove("max-w-2xl");
+    box.classList.add("max-w-4xl");
+
+    $("modal-detalhe-conteudo").innerHTML = `
+      ${headerModal}
+      <div class="grid grid-cols-1 lg:grid-cols-[1.25fr_1fr] gap-6 items-start">
+        <div class="min-w-0">
+          ${renderizarTimelineSugestao(t)}
+        </div>
+
+        <div class="bg-slate-50 border border-slate-200 rounded-md p-4 space-y-3">
+          <p class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Andamento do fluxo</p>
+          <div class="space-y-2.5 text-xs">
+            <div class="flex items-start gap-2.5">
+              <span class="w-5 h-5 rounded-full bg-green-100 text-green-700 flex items-center justify-center flex-shrink-0 text-[10px] font-bold mt-0.5"><i class="fas fa-check"></i></span>
+              <div>
+                <p class="font-bold text-slate-800">1. Planilha enviada pelo Admin</p>
+                <p class="text-slate-500 text-[11px]">${escapeHtml(t.arquivo_nome)}</p>
+              </div>
+            </div>
+            <div class="flex items-start gap-2.5">
+              <span class="w-5 h-5 rounded-full ${t.baixado_pela_loja ? "bg-green-100 text-green-700" : "bg-amber-100 text-amber-700"} flex items-center justify-center flex-shrink-0 text-[10px] font-bold mt-0.5">
+                <i class="fas ${t.baixado_pela_loja ? "fa-check" : "fa-download"}"></i>
+              </span>
+              <div>
+                <p class="font-bold text-slate-800">2. Download obrigatório pela loja</p>
+                <p class="text-slate-500 text-[11px]">${t.baixado_pela_loja ? "Concluído — a loja já baixou a planilha." : "Pendente — a loja precisa baixar antes de responder."}</p>
+              </div>
+            </div>
+            <div class="flex items-start gap-2.5">
+              <span class="w-5 h-5 rounded-full bg-slate-200 text-slate-500 flex items-center justify-center flex-shrink-0 text-[10px] font-bold mt-0.5">3</span>
+              <div>
+                <p class="font-bold text-slate-700">3. Retorno da loja</p>
+                <p class="text-slate-500 text-[11px]">A loja irá <strong>Aceitar a sugestão</strong> ou <strong>Sugerir mudança</strong> anexando a planilha ajustada.</p>
+              </div>
+            </div>
+            <div class="flex items-start gap-2.5">
+              <span class="w-5 h-5 rounded-full bg-slate-200 text-slate-500 flex items-center justify-center flex-shrink-0 text-[10px] font-bold mt-0.5">4</span>
+              <div>
+                <p class="font-bold text-slate-700">4. Gravação dos pedidos pelo Admin</p>
+                <p class="text-slate-500 text-[11px]">Assim que a loja responder, o formulário para gravar os pedidos aparecerá aqui.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>`;
+  } else {
+    box.classList.remove("max-w-4xl");
+    box.classList.add("max-w-2xl");
+
+    $("modal-detalhe-conteudo").innerHTML = `
+      ${headerModal}
+      ${renderizarTimelineSugestao(t)}
+    `;
+  }
+
   $("modal-detalhe").classList.remove("hidden");
+}
+
+function adicionarLinhaPedidoSugestao(numero = "", obs = "") {
+  const container = $("sugestao-pedidos-linhas");
+  if (!container) return;
+  const linha = document.createElement("div");
+  linha.className = "grid grid-cols-[1fr_1.3fr_auto] gap-1.5 items-center";
+  linha.innerHTML = `
+    <input type="text" placeholder="Nº pedido *" value="${escapeHtml(numero)}"
+           class="sugestao-pedido-numero bg-white border border-slate-300 rounded-md p-2 text-xs outline-none focus:border-blue-500 font-mono font-bold">
+    <input type="text" placeholder="Obs. do pedido" value="${escapeHtml(obs)}"
+           class="sugestao-pedido-obs bg-white border border-slate-300 rounded-md p-2 text-xs outline-none focus:border-blue-500">
+    <button type="button" onclick="this.closest('div').remove()" title="Remover"
+            class="text-slate-400 hover:text-red-500 text-base leading-none px-1 transition-colors">&times;</button>`;
+  container.appendChild(linha);
+}
+
+async function confirmarGravacaoSugestao() {
+  if (!detalheTransfId) return;
+  const linhas = [...document.querySelectorAll("#sugestao-pedidos-linhas > div")];
+  const pedidos = linhas.map(l => ({
+    numero: l.querySelector(".sugestao-pedido-numero").value.trim(),
+    obs: l.querySelector(".sugestao-pedido-obs").value.trim()
+  })).filter(p => p.numero);
+
+  const msg = $("msg-gravar-sugestao");
+  msg.classList.add("hidden");
+
+  if (pedidos.length === 0) {
+    msg.innerText = "Informe ao menos um número de pedido gravado.";
+    msg.classList.remove("hidden");
+    return;
+  }
+
+  const obsGeral = $("input-sugestao-obs-geral").value.trim();
+  const btn = $("btn-gravar-sugestao");
+  btn.disabled = true;
+  btn.innerText = "Gravando...";
+
+  const agora = new Date().toISOString();
+  const payload = pedidos.map((p, idx) => ({
+    ...p,
+    data: agora,
+    ...(idx === 0 && obsGeral ? { obs_geral: obsGeral } : {})
+  }));
+
+  try {
+    let { error } = await supabase.from("sugestoes")
+      .update({
+        status: "pedido",
+        pedidos: payload,
+        obs_geral: obsGeral || null,
+        data_pedido: agora,
+        pedido_por: usuarioAtual.nome
+      })
+      .eq("id", detalheTransfId);
+
+    // Fallback automático caso a coluna obs_geral ainda não tenha sido criada na tabela sugestoes
+    if (error && String(error.message || "").includes("obs_geral")) {
+      const retry = await supabase.from("sugestoes")
+        .update({
+          status: "pedido",
+          pedidos: payload,
+          data_pedido: agora,
+          pedido_por: usuarioAtual.nome
+        })
+        .eq("id", detalheTransfId);
+      error = retry.error;
+    }
+
+    if (error) throw error;
+
+    fecharModalDetalhe();
+    await carregarTransferencias();
+    renderizarTransferencias();
+    renderizarInicio();
+    mostrarToast(`${pedidos.length} pedido(s) gravado(s) com sucesso.`);
+  } catch (err) {
+    msg.innerText = "Erro: " + err.message;
+    msg.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fas fa-check-circle mr-1"></i> Gravar pedido(s)';
+  }
 }
 
 function abrirModalDia(ano, mes, dia) {
@@ -1696,22 +2019,47 @@ function renderizarTransferencias() {
   }
 
   container.innerHTML = lista.map(t => {
-    const resumo = [
-      `enviada ${dataHoraBr(t.data_envio)}`,
-      t.resposta_data ? `· devolvida ${dataHoraBr(t.resposta_data)}` : "",
-      Array.isArray(t.pedidos) && t.pedidos.length ? `· ${t.pedidos.length} pedido(s)` : ""
-    ].join(" ");
+    const pedidos = Array.isArray(t.pedidos) ? t.pedidos : [];
+    const ehMudanca = t.resposta_tipo === "mudanca" || Boolean(t.resposta_arquivo_nome);
+
+    let detalheSecundario = "";
+    if (t.status === "pedido" && pedidos.length) {
+      detalheSecundario = `
+        <span class="inline-flex items-center gap-1.5 flex-wrap">
+          ${pedidos.map(p => `
+            <button type="button" onclick="event.stopPropagation(); copiarTexto('${escapeHtml(p.numero)}')" title="Copiar nº do pedido"
+                    class="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-slate-700 bg-slate-100 hover:bg-green-50 hover:text-green-700 px-2 py-0.5 rounded transition-colors">
+              #${escapeHtml(p.numero)} <i class="fas fa-copy text-[9px] opacity-60"></i>
+            </button>`).join("")}
+        </span>`;
+    } else if (t.status === "respondido") {
+      detalheSecundario = ehMudanca
+        ? `<span class="text-amber-700 font-medium truncate">· Planilha ajustada: ${escapeHtml(t.resposta_arquivo_nome || "")}</span>`
+        : `<span class="text-blue-700 font-medium truncate">· Sugestão aceita pela loja</span>`;
+    } else if (t.baixado_pela_loja) {
+      detalheSecundario = `<span class="text-sky-700 truncate">· Planilha baixada pela loja</span>`;
+    }
 
     return `
-      <div onclick="abrirModalDetalheTransf('${t.id}')" class="bg-white border border-slate-200 rounded-md p-3.5 transition-colors hover:bg-slate-50 cursor-pointer">
-        <div class="flex justify-between items-center gap-2 flex-wrap">
-          <div class="flex items-baseline gap-2 flex-wrap min-w-0">
-            <span class="font-bold text-sm text-slate-800">${nomeLoja(t.filial)}</span>
-            <span class="text-[11px] text-slate-400">${resumo}</span>
+      <div onclick="abrirModalDetalheTransf('${t.id}')"
+           class="bg-white border border-slate-200 rounded-md p-3.5 transition-colors ${t.status === "respondido" ? "border-l-4 border-l-blue-600 hover:bg-blue-50/30" : "hover:bg-slate-50"} cursor-pointer">
+        <div class="flex justify-between items-center gap-3 flex-wrap">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-bold text-sm text-slate-900">${nomeLoja(t.filial)}</span>
+              ${t.arquivo_nome ? `<span class="text-[11px] text-slate-500 bg-slate-100 px-2 py-0.5 rounded font-medium"><i class="fas fa-file-excel text-emerald-600 mr-1"></i>${escapeHtml(t.arquivo_nome)}</span>` : ""}
+            </div>
+            <div class="flex items-center gap-2 flex-wrap text-xs text-slate-500 mt-1">
+              <span>Enviada em ${dataHoraBr(t.data_envio)} por ${escapeHtml(t.enviado_por || "Admin")}</span>
+              ${t.resposta_data ? `<span>· Retorno ${dataHoraBr(t.resposta_data)}</span>` : ""}
+              ${detalheSecundario}
+            </div>
           </div>
-          <div class="flex items-center gap-2 flex-shrink-0">
+          <div class="flex items-center gap-2.5 flex-shrink-0">
             ${badgeTransf(t)}
-            <i class="fas fa-chevron-right text-slate-300 text-xs"></i>
+            ${t.status === "respondido"
+              ? `<span class="bg-blue-700 hover:bg-blue-800 text-white px-3 py-1.5 rounded-md text-xs font-semibold transition-colors">Gravar pedidos</span>`
+              : `<i class="fas fa-chevron-right text-slate-300 text-xs"></i>`}
           </div>
         </div>
       </div>`;
@@ -1727,6 +2075,7 @@ function baixarTransfPorId(id, tipo) {
 
 function adicionarLinhaPedido(numero = "", obs = "") {
   const container = $("pedidos-linhas");
+  if (!container) return;
   const linha = document.createElement("div");
   linha.className = "grid grid-cols-[1fr_1.4fr_auto] gap-2 items-start";
   linha.innerHTML = `
@@ -1741,18 +2090,11 @@ function adicionarLinhaPedido(numero = "", obs = "") {
 
 function abrirModalPedido(tipo, id) {
   if (tipo !== "transferencia") return;
-  const t = transferenciasCache[id];
-  if (!t || t.status !== "respondido") return;
-  modalContexto = { tipo, id };
-  $("modal-pedido-info").innerText = `${nomeLoja(t.filial)} devolveu a planilha "${t.resposta_arquivo_nome}". Informe um ou mais números de pedido.`;
-  $("pedidos-linhas").innerHTML = "";
-  adicionarLinhaPedido();
-  $("msg-modal-pedido").classList.add("hidden");
-  $("modal-pedido").classList.remove("hidden");
+  abrirModalDetalheTransf(id);
 }
 
 function fecharModalPedido() {
-  $("modal-pedido").classList.add("hidden");
+  if ($("modal-pedido")) $("modal-pedido").classList.add("hidden");
   modalContexto = null;
 }
 
@@ -2221,6 +2563,7 @@ Object.assign(window, {
   selecionarAbaTriagem, adicionarLinhaPedidoTriagem,
   confirmarAprovacaoTriagem, confirmarSolicitacaoAjuste,
   mostrarConfirmacaoRecusa, voltarMotivoRecusa, confirmarRecusaDefinitiva,
+  adicionarLinhaPedidoSugestao, confirmarGravacaoSugestao,
   mudarMes,
   fecharModalDetalhe, abrirModalDetalheTransf, abrirModalDetalheVenda, abrirModalDia,
   abrirModalSugestao, fecharModalSugestao,
