@@ -439,17 +439,24 @@ function iniciarRealtime() {
 }
 
 /* =========================================================
-   ABA: INÍCIO (Ordem solicitada + Fila limpa + Atividade completa)
+   ABA: INÍCIO (KPIs unificados Avulsos + Sugestões + Fila com Badges)
    ========================================================= */
 async function renderizarInicio() {
   const transf = await carregarTransferencias();
   const vendas = await carregarVendasSupabase();
 
+  // Pedidos Avulsos
   const aguardandoAnalise = vendas.filter(v => v.status === "pendente" && !ehReenviado(v));
   const ajusteSolicitado = vendas.filter(v => v.status === "negado");
   const reenviados = vendas.filter(v => ehReenviado(v));
   const aprovados = vendas.filter(v => v.status === "aprovado");
+
+  // Sugestões de Transferência
+  const sugestoesAguardandoLoja = transf.filter(t => t.status === "sugerido");
   const sugestoesRespondidas = transf.filter(t => t.status === "respondido");
+  const sugestoesComMudanca = sugestoesRespondidas.filter(t => t.resposta_tipo === "mudanca" || Boolean(t.resposta_arquivo_nome));
+  const sugestoesAceitas = sugestoesRespondidas.filter(t => !(t.resposta_tipo === "mudanca" || Boolean(t.resposta_arquivo_nome)));
+  const sugestoesGravadas = transf.filter(t => t.status === "pedido");
 
   // Atualiza contador de Pedidos Avulsos na sidebar
   const totalPendentes = aguardandoAnalise.length + reenviados.length;
@@ -459,28 +466,28 @@ async function renderizarInicio() {
     badgeMenu.classList.toggle("hidden", totalPendentes === 0);
   }
 
-  // Atualiza contador de Sugestões prontas para gravar na sidebar (caso o badge exista no HTML)
+  // Atualiza contador de Sugestões prontas para gravar na sidebar
   const badgeMenuSug = $("badge-menu-sugestoes");
   if (badgeMenuSug) {
     badgeMenuSug.innerText = sugestoesRespondidas.length;
     badgeMenuSug.classList.toggle("hidden", sugestoesRespondidas.length === 0);
   }
 
-  const card = (numero, rotulo, cor, icone) => `
+  const card = (nAvulsos, nSugestoes, rotulo, cor, icone) => `
     <div class="bg-white border border-slate-200 rounded-md p-5 border-t-4 ${cor}">
       <div class="flex items-center justify-between mb-2">
         <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wide">${rotulo}</span>
         <i class="fas ${icone} text-slate-300"></i>
       </div>
-      <span class="text-3xl font-extrabold text-slate-900">${numero}</span>
+      <span class="text-3xl font-extrabold text-slate-900">${nAvulsos + nSugestoes}</span>
+      <p class="text-[11px] text-slate-400 font-medium mt-1">${nAvulsos} avulso(s) · ${nSugestoes} sugestão(ões)</p>
     </div>`;
 
-  // Ordem solicitada: Aguardando análise -> Ajuste solicitado -> Reenviados pela loja -> Aprovados
   $("cards-resumo").innerHTML =
-    card(aguardandoAnalise.length, "aguardando análise", "border-t-indigo-500", "fa-inbox") +
-    card(ajusteSolicitado.length, "ajuste solicitado", "border-t-amber-400", "fa-exclamation-circle") +
-    card(reenviados.length, "reenviados pela loja", "border-t-blue-500", "fa-reply") +
-    card(aprovados.length, "aprovados", "border-t-green-500", "fa-check-circle");
+    card(aguardandoAnalise.length, sugestoesAceitas.length, "aguardando análise", "border-t-indigo-500", "fa-inbox") +
+    card(ajusteSolicitado.length, sugestoesAguardandoLoja.length, "aguardando loja", "border-t-amber-400", "fa-exclamation-circle") +
+    card(reenviados.length, sugestoesComMudanca.length, "retornados pela loja", "border-t-blue-500", "fa-reply") +
+    card(aprovados.length, sugestoesGravadas.length, "aprovados / gravados", "border-t-green-500", "fa-check-circle");
 
   renderizarFilaTriagem([...reenviados, ...aguardandoAnalise], sugestoesRespondidas);
   renderizarAgenda();
@@ -530,6 +537,7 @@ function renderizarFilaTriagem(listaPendentes, sugestoesRespondidas = []) {
       <div onclick="abrirModalDetalheVenda('${v.id}')" class="px-5 py-3.5 hover:bg-slate-50 transition-colors cursor-pointer flex items-center justify-between gap-4">
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-[10px] font-bold uppercase tracking-wide text-indigo-700 bg-indigo-100 px-2 py-0.5 rounded">Avulso</span>
             <span class="font-bold text-sm text-slate-900">${nomeLoja(v.filial_saida)} <span class="text-slate-400 font-normal">→</span> ${nomeLoja(v.filial_destino)}</span>
             ${diaInfo?.ehHoje ? `<span class="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">● Dia da filial</span>` : ""}
           </div>
@@ -767,7 +775,6 @@ function renderizarAtividade(transf, vendas) {
         });
       });
     } else if (v.data_resposta && v.status !== "pendente") {
-      // Fallback para registros antigos sem historico_respostas
       const isAprov = v.status === "aprovado";
       const isRecus = v.status === "negado_permanente";
       eventos.push({
@@ -1123,7 +1130,6 @@ function abrirModalDetalheVenda(id) {
   const podeAnalisar = v.status === "pendente";
   const diaInfo = diaAtendimentoFilial(v.loja_id);
 
-  // Cabeçalho full-width com botão X isolado no canto superior direito (sem sobreposição)
   const headerModal = `
     <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-4 mb-5">
       <div class="min-w-0">
@@ -1152,16 +1158,13 @@ function abrirModalDetalheVenda(id) {
     $("modal-detalhe-conteudo").innerHTML = `
       ${headerModal}
       <div class="grid grid-cols-1 lg:grid-cols-[1.25fr_1fr] gap-6 items-start">
-        <!-- Coluna Esquerda: Conversa Unificada -->
         <div class="min-w-0">
           ${renderizarTimelineConversa(v)}
         </div>
 
-        <!-- Coluna Direita: Painel de Decisão em Tela Única -->
         <div class="bg-slate-50 border border-slate-200 rounded-md p-4 lg:sticky lg:top-0">
           <p class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-3">Ação da equipe de transferência</p>
 
-          <!-- Abas segmentadas -->
           <div class="grid grid-cols-3 gap-1 bg-slate-200/70 p-1 rounded-md mb-4">
             <button type="button" onclick="selecionarAbaTriagem('aprovar')" id="tab-triagem-aprovar"
                     class="py-1.5 px-2 rounded text-[11px] font-bold uppercase tracking-wide bg-white text-green-700 shadow-sm transition-all">
@@ -1177,7 +1180,6 @@ function abrirModalDetalheVenda(id) {
             </button>
           </div>
 
-          <!-- PAINEL 1: APROVAR E REGISTRAR PEDIDOS -->
           <div id="painel-triagem-aprovar" class="space-y-3">
             <p class="text-xs text-slate-500">Informe o(s) número(s) de pedido gerado(s) para aprovar.</p>
             <div id="triagem-pedidos-linhas" class="space-y-2 max-h-56 overflow-y-auto custom-scrollbar pr-0.5"></div>
@@ -1192,7 +1194,6 @@ function abrirModalDetalheVenda(id) {
             </button>
           </div>
 
-          <!-- PAINEL 2: SOLICITAR AJUSTE (LOJA PODE RESPONDER) -->
           <div id="painel-triagem-ajuste" class="hidden space-y-3">
             <p class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
               <i class="fas fa-info-circle mr-1"></i> A loja receberá sua mensagem e poderá <strong>ajustar e reenviar</strong> este pedido.
@@ -1209,7 +1210,6 @@ function abrirModalDetalheVenda(id) {
             </button>
           </div>
 
-          <!-- PAINEL 3: RECUSAR DEFINITIVAMENTE -->
           <div id="painel-triagem-recusar" class="hidden space-y-3">
             <div id="etapa-motivo-recusa" class="space-y-3">
               <div>
@@ -1544,7 +1544,6 @@ function renderizarVendas() {
     const itensResumo = resumirItensInline(v.itens);
     const pedidos = Array.isArray(v.pedidos) ? v.pedidos : [];
 
-    // Informação secundária única e discreta (sem caixas gritantes)
     let detalheSecundario = "";
     if (ch === "aprovado" && pedidos.length) {
       detalheSecundario = `
@@ -1563,13 +1562,11 @@ function renderizarVendas() {
       <div onclick="abrirModalDetalheVenda('${v.id}')"
            class="px-5 py-3.5 hover:bg-slate-50/90 transition-colors cursor-pointer flex items-center justify-between gap-4">
         <div class="min-w-0 flex-1">
-          <!-- Linha 1: Rota + indicador sutil apenas se hoje for o dia da filial -->
           <div class="flex items-center gap-2 flex-wrap">
             <span class="font-bold text-sm text-slate-900">${nomeLoja(v.filial_saida)} <span class="text-slate-400 font-normal">→</span> ${nomeLoja(v.filial_destino)}</span>
             ${diaInfo?.ehHoje ? `<span class="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">● Dia da filial</span>` : ""}
           </div>
 
-          <!-- Linha 2: Quem + Data + SKU/Pedido/Motivo -->
           <div class="flex items-center gap-2 flex-wrap text-xs text-slate-500 mt-1">
             <span>${escapeHtml(v.usuario_nome || nomeLoja(v.loja_id))} · ${dataHoraBr(v.data_envio)}</span>
             ${itensResumo ? `<span class="text-slate-700 font-medium">· ${itensResumo}</span>` : ""}
@@ -1577,7 +1574,6 @@ function renderizarVendas() {
           </div>
         </div>
 
-        <!-- Direita: Status + Ação única -->
         <div class="flex items-center gap-3 flex-shrink-0">
           ${badgeVenda(v)}
           ${v.status === "pendente"
@@ -1751,12 +1747,10 @@ function abrirModalDetalheTransf(id) {
     $("modal-detalhe-conteudo").innerHTML = `
       ${headerModal}
       <div class="grid grid-cols-1 lg:grid-cols-[1.25fr_1fr] gap-6 items-start">
-        <!-- Coluna Esquerda: Histórico da Sugestão + Planilhas para Download -->
         <div class="min-w-0">
           ${renderizarTimelineSugestao(t)}
         </div>
 
-        <!-- Coluna Direita: Gravar Pedidos + Obs individual + Obs Geral -->
         <div class="bg-slate-50 border border-slate-200 rounded-md p-4 lg:sticky lg:top-0 space-y-3">
           <div class="flex items-center gap-2">
             <i class="fas fa-clipboard-check text-green-600"></i>
@@ -1907,7 +1901,6 @@ async function confirmarGravacaoSugestao() {
       })
       .eq("id", detalheTransfId);
 
-    // Fallback automático caso a coluna obs_geral ainda não tenha sido criada na tabela sugestoes
     if (error && String(error.message || "").includes("obs_geral")) {
       const retry = await supabase.from("sugestoes")
         .update({
