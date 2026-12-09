@@ -82,7 +82,7 @@
                     <p class="text-[11px] text-slate-400 leading-relaxed">Acesso restrito à equipe de transferências.</p>
                 </form>
             </div>
-            <p class="text-[10.5px] text-slate-500 text-right pt-4 border-t border-slate-100">Painel Admin · Transferências Clima Rio</p>
+            <p class="text-[10.5px] text-slate-500 text-right pt-4 border-t border-slate-100">Desenvolvido por Breno Dobroski</p>
         </div>
     </div>
 
@@ -229,7 +229,7 @@
                                     <div class="relative sm:col-span-2 lg:col-span-1 lg:w-56">
                                         <i class="fas fa-search text-slate-400 text-xs absolute left-3 top-1/2 -translate-y-1/2"></i>
                                         <input type="text" id="busca-vendas" oninput="filtrarBuscaVendas(this.value)"
-                                               placeholder="SKU, PV, pedido ou nome..."
+                                               placeholder="Nº pedido, SKU, PV ou nome..."
                                                class="w-full bg-white border border-slate-300 rounded-md py-2 pl-8 pr-3 text-xs font-medium text-slate-700 outline-none focus:border-blue-500">
                                     </div>
                                     <div class="relative custom-dropdown w-full lg:w-48" id="dropdown-filtro-vendas">
@@ -480,7 +480,7 @@
     <div id="modal-sugestao" class="fixed inset-0 bg-slate-900 bg-opacity-50 z-50 hidden flex justify-center items-center backdrop-blur-sm px-4">
         <div class="bg-white rounded-md shadow-xl w-full max-w-lg p-6 relative max-h-[90vh] overflow-y-auto custom-scrollbar">
             <button onclick="fecharModalSugestao()" class="absolute top-4 right-4 z-20 w-8 h-8 flex items-center justify-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors text-xl font-medium leading-none outline-none">&times;</button>
-            <h2 class="text-lg font-bold text-slate-800 mb-1 pr-8">Nova sugestão de transferência</h2>
+            <h2 class="text-lg font-bold text-slate-800 mb-1 pr-8">Nova sugestão</h2>
             <p class="text-xs text-slate-500 mb-4">Envie a planilha de sugestão para a filial escolhida. A loja baixará o arquivo e poderá aceitar ou sugerir alterações antes de você gravar os pedidos.</p>
 
             <form id="form-sugestao" class="space-y-4">
@@ -506,7 +506,7 @@
                            class="w-full px-3 py-2 rounded-md border text-sm bg-slate-50 border-slate-200 text-slate-600 file:mr-3 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-blue-700 file:text-white file:cursor-pointer">
                 </div>
                 <div>
-                    <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Observações (opcional)</label>
+                    <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Observação</label>
                     <textarea id="sugestao-obs" rows="2" placeholder="Ex.: priorizar itens de validade próxima"
                               class="w-full px-3 py-2.5 rounded-md border text-sm outline-none transition-all bg-slate-50 border-slate-200 focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"></textarea>
                 </div>
